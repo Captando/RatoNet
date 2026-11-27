@@ -103,7 +103,7 @@ Fontes para a matriz [guia DJI de webcam](https://support.dji.com/help/content?c
    FIELD_AUDIO_DEVICE=silence
    ```
 
-   Escolha resolução e FPS aceitos pelas fontes V4L2/DirectShow. A saída normaliza o vídeo de todas as fontes para esses valores. Cada fonte aberta consome CPU e banda de captura, então verifique o desempenho no equipamento com as câmeras simultâneas.
+   Escolha resolução e FPS aceitos pelas fontes V4L2/DirectShow. A saída normaliza o vídeo de todas as fontes para esses valores. Cadastre apenas câmeras autorizadas a ir ao ar. A ordem da lista define a prioridade das reservas. Cada fonte aberta consome CPU e banda de captura, então verifique o desempenho no equipamento com as câmeras simultâneas.
 4. Inicie com `python -m ratonet.field.main --video`. Para áudio mestre, informe um dispositivo fixo em `FIELD_AUDIO_DEVICE` e o backend em `FIELD_AUDIO_FORMAT`. Exemplos de dispositivo incluem `hw:1,0` para `alsa`, `default` para `pulse`, `audio=Meu Microfone` para `dshow` e `:0` para `avfoundation`. Em multicâmera, valor vazio ou `silence` gera silêncio AAC a 48 kHz. Use `none` para sair sem faixa de áudio. Em captura simples, valor vazio mantém a faixa da entrada quando disponível.
 
 ### Corte e recuperação
@@ -119,4 +119,6 @@ curl -sS -X POST "${RATONET_URL}/api/me/camera?api_key=${FIELD_API_KEY}" \
 - HTTP 404 com `status=unknown` ou HTTP 409 com `status=unavailable` preserva a seleção atual e devolve `detail.active_camera`. A câmera pedida precisa ter entregue um frame completo nos últimos dois segundos. Tente novamente quando ela voltar.
 - HTTP 409 também informa agente desconectado ou sessão sem troca habilitada. HTTP 504 informa que o agente passou de cinco segundos sem confirmar. Um agente antigo sem suporte a confirmação também pode produzir 504.
 
-Se a câmera selecionada perder vídeo, o programa passa a preto após a falha ou em até dois segundos sem frames. A faixa de áudio continua e o agente tenta reabrir a entrada após dois segundos de espera. A câmera selecionada volta a aparecer quando entregar vídeo. Durante a falha, é possível cortar para outra câmera pronta. Se a fonte seguir indisponível, verifique o cabo, o modo Webcam, a resolução/FPS e se a publicação RTMP está visível para o agente.
+Se a câmera no ar cair ou passar dois segundos sem entregar frames, a primeira reserva pronta da lista assume automaticamente, sem reiniciar o encoder ou inserir quadros pretos na troca. Durante esses dois segundos de detecção de travamento, o programa repete o último frame válido. O áudio configurado segue contínuo. Ao iniciar, o agente dá até dois segundos para a fonte inicial entregar vídeo antes de escolher uma reserva.
+
+O agente tenta reabrir a câmera que falhou após dois segundos de espera. A reserva continua no ar e a câmera recuperada volta à lista de fontes prontas. Para voltar a ela, envie um corte manual. Essa política evita alternar repetidamente entre câmeras durante uma falha intermitente. Se nenhuma fonte estiver pronta, o programa exibe preto e volta a ter imagem assim que houver uma fonte disponível. Se a falha persistir, verifique o cabo, o modo Webcam, a resolução/FPS ou a publicação RTMP.

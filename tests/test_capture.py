@@ -7,6 +7,7 @@ import subprocess
 import time
 from array import array
 
+import psutil
 import pytest
 
 from ratonet.field.capture import CameraMixer, CameraUnavailable, CaptureSource
@@ -50,6 +51,13 @@ def test_manual_cut_requires_first_frame_and_rejects_stale_frame():
         mixer.select("b")
     assert mixer.active == "a"
     assert mixer.frame() == red
+
+
+def test_mixer_outputs_black_when_no_camera_is_ready():
+    mixer = CameraMixer([{"id": "a", "device": "/dev/video0"},
+                         {"id": "b", "device": "/dev/video1"}], "16x16", 10)
+    assert mixer.frame() == mixer.black
+    assert mixer.active == "a"
 
 
 def test_sources_ids_and_audio_mapping():
@@ -106,12 +114,16 @@ async def test_two_synthetic_cameras_continuous_encoder_and_isolated_failure(tmp
         while (camera_id in mixer.frames) != ready:
             await asyncio.sleep(.02)
 
+    async def wait_for_active(camera_id):
+        while mixer.active != camera_id:
+            await asyncio.sleep(.02)
+
     try:
         if receive_srt:
             receiver = await asyncio.create_subprocess_exec(
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
                 "-i", url + "?mode=listener&latency=120000", "-c", "copy",
-                "-t", "9", "-y", str(output), stderr=asyncio.subprocess.PIPE)
+                "-t", "11", "-y", str(output), stderr=asyncio.subprocess.PIPE)
             await asyncio.sleep(.25)
         started = time.monotonic()
         await encoder.start()
@@ -137,24 +149,31 @@ async def test_two_synthetic_cameras_continuous_encoder_and_isolated_failure(tmp
         await asyncio.wait_for(wait_for_frame("red"), 10)
         assert mixer.processes["red"].pid != red_pid
 
-        # An active decoder restarts and recovers in the same selection.
+        # An abrupt active failure cuts directly to red. Recovered blue stays in reserve.
         blue_pid = mixer.processes["blue"].pid
         mixer.processes["blue"].kill()
         await asyncio.wait_for(wait_for_frame("blue", ready=False), 1.5)
-        assert mixer.active == "blue"
-        assert mixer.frame() == mixer.black
+        await asyncio.wait_for(wait_for_active("red"), .5)
+        assert mixer.frame()[0] > 200
+        assert mixer.active == "red"
         await asyncio.wait_for(wait_for_frame("blue"), 10)
         assert mixer.processes["blue"].pid != blue_pid
+        assert mixer.frame()[0] > 200
+        assert mixer.active == "red"
+        mixer.select("blue")
         assert mixer.frame()[2] > 200
         await asyncio.sleep(.6)
 
-        # Simulate an active input that cannot reconnect: stale frame => black.
-        mixer.tasks[1].cancel()
-        await asyncio.gather(mixer.tasks[1], return_exceptions=True)
-        await asyncio.sleep(2.2)
-        assert mixer.frame() == mixer.black
-        assert mixer.active == "blue"
-        mixer.select("red")
+        # A stalled decoder stays alive but emits no frames. The watchdog makes
+        # the same direct cut once its buffered frame is stale.
+        stalled = psutil.Process(mixer.processes["blue"].pid)
+        stalled.suspend()
+        await asyncio.wait_for(wait_for_frame("blue", ready=False), 4)
+        await asyncio.wait_for(wait_for_active("red"), .5)
+        assert mixer.frame()[0] > 200
+        assert mixer.active == "red"
+        await asyncio.wait_for(wait_for_frame("blue"), 10)
+        assert mixer.processes["blue"].pid != stalled.pid
         await asyncio.sleep(.6)
         assert time.monotonic() - mixer.frames["red"][1] < 2
         assert mixer.frame()[0] > 200
@@ -190,7 +209,7 @@ async def test_two_synthetic_cameras_continuous_encoder_and_isolated_failure(tmp
         if not colors or colors[-1] != color:
             colors.append(color)
     # Encoder startup can precede the first red frame.
-    assert colors[colors.index("red"):] == ["red", "blue", "black", "blue", "black", "red"]
+    assert colors[colors.index("red"):] == ["red", "blue", "red", "blue", "red"]
     audio = subprocess.run(["ffmpeg", "-v", "error", "-i", str(output), "-vn",
                             "-f", "s16le", "pipe:1"], capture_output=True, check=True).stdout
     assert audio

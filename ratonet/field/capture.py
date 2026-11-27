@@ -48,7 +48,7 @@ class CaptureSource:
         return ["-i", self.device]
 
 class CameraMixer:
-    """Keep one encoder alive. The active input becomes black when video is lost.
+    """Cut to the first ready reserve when the active input loses video.
 
     Each source owns its decoder and frame buffer. Audio stays in the encoder.
     """
@@ -69,6 +69,7 @@ class CameraMixer:
         self.frames = {}
         self.tasks = []
         self.processes = {}
+        self._startup_until = 0.0
         # Fail invalid profiles before creating any processes.
         for source in self.sources:
             source.arguments(resolution, fps)
@@ -79,6 +80,7 @@ class CameraMixer:
         if self._recent_frame(camera_id) is None:
             raise CameraUnavailable("Câmera indisponível: aguarde a chegada de vídeo e tente novamente")
         self.active = camera_id
+        self._startup_until = 0.0
 
     def _recent_frame(self, camera_id):
         sample = self.frames.get(camera_id)
@@ -87,7 +89,18 @@ class CameraMixer:
         return None
 
     def frame(self):
-        return self._recent_frame(self.active) or self.black
+        frame = self._recent_frame(self.active)
+        if frame is not None:
+            self._startup_until = 0.0
+            return frame
+        if time.monotonic() >= self._startup_until:
+            for source in self.sources:
+                frame = self._recent_frame(source.id)
+                if frame is not None:
+                    self.active = source.id
+                    log.warning("Corte automático para câmera %s", source.id)
+                    return frame
+        return self.black
 
     async def _decode(self, source):
         while True:
@@ -136,6 +149,7 @@ class CameraMixer:
             await asyncio.gather(read, return_exceptions=True)
 
     async def start(self):
+        self._startup_until = time.monotonic() + FRAME_TIMEOUT
         self.tasks = [asyncio.create_task(self._decode(s)) for s in self.sources]
 
     async def stop(self):
