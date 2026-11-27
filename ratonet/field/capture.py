@@ -36,7 +36,8 @@ class CaptureSource:
         if transport == "rtmp":
             if not self.device.startswith("rtmp://"):
                 raise ValueError("Mimo requer URL rtmp:// de um servidor RTMP acessível pelo agente")
-            return ["-i", self.device]
+            # Keep FFmpeg's default analysis duration for video that starts after audio.
+            return ["-probesize", "49152", "-fpsprobesize", "0", "-i", self.device]
         if self.device.startswith(("/dev/video", "/dev/v4l/")):
             return ["-f", "v4l2", "-video_size", resolution, "-framerate", str(fps), "-i", self.device]
         if self.device.startswith("dshow:"):

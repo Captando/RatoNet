@@ -28,9 +28,17 @@ def test_documented_webcams(model):
                                    "pocket2", "pocket3", "pocket4", "pocket4p", "osmo360"])
 def test_documented_mimo_rtmp_requires_rtmp_url(model):
     url = "rtmp://127.0.0.1:1935/live/dji"
-    assert CaptureSource("a", url, model, "rtmp").arguments("1920x1080", 30) == ["-i", url]
+    args = CaptureSource("a", url, model, "rtmp").arguments("1920x1080", 30)
+    assert args == ["-probesize", "49152", "-fpsprobesize", "0", "-i", url]
     with pytest.raises(ValueError, match="rtmp://"):
         CaptureSource("a", "srt://localhost:9000", model, "rtmp").arguments("1920x1080", 30)
+
+
+def test_rtmp_probe_limits_require_explicit_transport():
+    url = "rtmp://127.0.0.1:1935/live/dji"
+    assert CaptureSource("a", url).arguments("1920x1080", 30) == ["-i", url]
+    command = SRTEncoder(device=url, srt_url="localhost:9000")._build_command()
+    assert "-probesize" not in command and "-fpsprobesize" not in command
 
 
 @pytest.mark.parametrize("model", ["pocket1", "osmonano"])
