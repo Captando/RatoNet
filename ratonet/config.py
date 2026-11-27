@@ -66,6 +66,12 @@ class FieldConfig(EnvSettings):
     video_resolution: str = Field(default="1920x1080", description="Resolução do vídeo")
     video_codec: str = Field(default="libx264", description="Codec de vídeo")
 
+    video_fps: int = Field(default=30, ge=1, le=120)
+    camera_sources: List[dict] = Field(default_factory=list, description="JSON: id, device, model, transport")
+    active_camera: str = ""
+    audio_device: str = ""  # empty: optional input audio; none: mute; silence: AAC silence
+    audio_format: str = "alsa"
+
     @field_validator("network_interfaces", mode="before")
     @classmethod
     def parse_interfaces(cls, value):

@@ -345,3 +345,18 @@ async def get_status():
         "dashboard_clients": len(manager.dashboard_clients),
         "field_agents": len(manager.field_agents),
     }
+
+
+class CameraSelection(BaseModel):
+    camera_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/me/camera")
+async def select_camera(selection: CameraSelection, api_key: str = Query(...)):
+    """Send a camera cut only to the authenticated streamer's field session."""
+    streamer = await _get_current_streamer(api_key)
+    ws = manager.field_agents.get(streamer["id"])
+    if not ws:
+        raise HTTPException(status_code=409, detail="Field agent desconectado")
+    await ws.send_json({"type": "select_camera", "data": selection.model_dump()})
+    return {"status": "sent", "camera_id": selection.camera_id}

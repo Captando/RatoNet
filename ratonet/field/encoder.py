@@ -34,7 +34,12 @@ class SRTEncoder:
         bonding: Optional[SRTLASender] = None,
         latency_ms: int = 500,
         passphrase: str = "",
+        sources=None, active_camera: str = "", audio_device: str = "", audio_format: str = "alsa",
     ) -> None:
+        from ratonet.field.capture import CameraMixer
+        self.mixer = CameraMixer(sources, resolution, fps, active_camera) if sources else None
+        self.audio_device, self.audio_format = audio_device, audio_format
+        self._pump_task = None
         self.device = device
         self.bitrate = bitrate
         self.resolution = resolution
@@ -61,7 +66,13 @@ class SRTEncoder:
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
 
         # Input — detecta tipo de dispositivo
-        if self.device.startswith("/dev/video"):
+        if self.mixer:
+            cmd += ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", self.resolution,
+                    "-framerate", str(self.fps), "-i", "pipe:0"]
+        elif self.device.startswith(("dshow:", "avfoundation:")):
+            from ratonet.field.capture import CaptureSource
+            cmd += CaptureSource("single", self.device).arguments(self.resolution, self.fps)
+        elif self.device.startswith("/dev/video"):
             # V4L2 (Linux — webcam, HDMI capture)
             cmd += ["-f", "v4l2", "-video_size", self.resolution, "-framerate", str(self.fps)]
             cmd += ["-i", self.device]
@@ -80,6 +91,19 @@ class SRTEncoder:
         else:
             # Tenta como input genérico
             cmd += ["-i", self.device]
+
+        if self.audio_device == "silence" or (self.mixer and not self.audio_device):
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"]
+        elif self.audio_device and self.audio_device != "none":
+            if self.audio_format not in {"alsa", "pulse", "dshow", "avfoundation"}:
+                raise ValueError("Formato de ?udio inv?lido: alsa, pulse, dshow ou avfoundation")
+            cmd += ["-f", self.audio_format, "-i", self.audio_device, "-map", "0:v:0", "-map", "1:a:0"]
+        elif self.audio_device == "none":
+            cmd += ["-map", "0:v:0", "-an"]
+        elif self.device == "testsrc":
+            cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+        else:
+            cmd += ["-map", "0:v:0", "-map", "0:a:0?"]
 
         # Encode
         cmd += [
@@ -131,6 +155,8 @@ class SRTEncoder:
 
         self._running = True
         self._restart_count = 0
+        if self.mixer:
+            await self.mixer.start()
         await self._launch()
 
         # Monitor de saúde em background
@@ -139,12 +165,21 @@ class SRTEncoder:
     async def stop(self) -> None:
         """Para o encoder."""
         self._running = False
+        if self._pump_task:
+            self._pump_task.cancel()
+            await asyncio.gather(self._pump_task, return_exceptions=True)
+            self._pump_task = None
+        if self.mixer:
+            await self.mixer.stop()
         if self._monitor_task:
             self._monitor_task.cancel()
             await asyncio.gather(self._monitor_task, return_exceptions=True)
             self._monitor_task = None
         if self._process and self._process.returncode is None:
-            self._process.terminate()
+            if self.mixer and self._process.stdin:
+                self._process.stdin.close()
+            else:
+                self._process.terminate()
             try:
                 await asyncio.wait_for(self._process.wait(), timeout=5)
             except asyncio.TimeoutError:
@@ -164,9 +199,15 @@ class SRTEncoder:
 
         self._process = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE if self.mixer else None,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
+        if self.mixer:
+            if self._pump_task:
+                self._pump_task.cancel()
+                await asyncio.gather(self._pump_task, return_exceptions=True)
+            self._pump_task = asyncio.create_task(self.mixer.pump(self._process.stdin))
         log.info("FFmpeg PID: %d", self._process.pid)
 
         # Log stderr em background
@@ -181,7 +222,7 @@ class SRTEncoder:
             if self.passphrase:
                 text = text.replace(self.passphrase, "***")
             if text:
-                log.debug("[FFmpeg] %s", text)
+                log.warning("[FFmpeg] %s", text)
 
     async def _health_monitor(self) -> None:
         """Monitora processo FFmpeg e reinicia se necessário."""

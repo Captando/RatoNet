@@ -174,11 +174,12 @@ class FieldAgent:
                 raw = await self._ws.recv()
                 msg = json.loads(raw)
                 log.info("Comando recebido: %s", msg.get("type", "unknown"))
-                # TODO: processar comandos (restart encoder, change bitrate, etc.)
+                if msg.get("type") == "select_camera" and self._encoder and self._encoder.mixer:
+                    self._encoder.mixer.select(msg.get("data", {}).get("camera_id", ""))
             except websockets.ConnectionClosed:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Comando rejeitado: %s", exc)
 
     async def _start_video(self, config: dict) -> None:
         """Starts video only after the server has reserved the authenticated input."""
@@ -200,6 +201,9 @@ class FieldAgent:
         self._encoder = SRTEncoder(
             device=settings.field.video_device, bitrate=settings.field.video_bitrate,
             resolution=settings.field.video_resolution, codec=settings.field.video_codec,
+            fps=settings.field.video_fps, sources=settings.field.camera_sources,
+            active_camera=settings.field.active_camera, audio_device=settings.field.audio_device,
+            audio_format=settings.field.audio_format,
             srt_url=output, latency_ms=config["latency_ms"], passphrase=config["passphrase"])
         await self._encoder.start()
 
