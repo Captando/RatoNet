@@ -434,6 +434,8 @@ python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY
 python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY --video
 ```
 
+Para usar câmeras DJI Osmo por USB ou DJI Mimo/RTMP, consulte o [guia de captura e troca de câmera](hardware-streamer/README.md#captura-dji-osmo-e-troca-de-câmera).
+
 ### 6. Rodar como serviço (auto-start no boot)
 
 ```bash
@@ -529,6 +531,7 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | GET | `/api/me/destinations` | api_key | Lista destinos de stream (URLs mascaradas) |
 | GET | `/api/me/destinations/full` | api_key | Lista destinos com URLs completas (para painel) |
 | PUT | `/api/me/destinations` | api_key | Configura destinos RTMP (Twitch, YouTube, etc.) |
+| POST | `/api/me/camera` | api_key | Confirma o corte para uma câmera com imagem recente no agente do streamer |
 | GET | `/api/me/livepix` | api_key | Token LivePix configurado |
 | PUT | `/api/me/livepix` | api_key | Salvar token LivePix |
 | GET | `/api/streamers` | — | Lista streamers ao vivo |

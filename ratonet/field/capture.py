@@ -3,12 +3,19 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
+
 from ratonet.common.logger import get_logger
 
 log = get_logger("capture")
 # Only capabilities explicitly listed in DJI's webcam/livestream guides.
 UVC = {"action2", "action3", "action4", "action5pro", "action6", "pocket3", "pocket4", "pocket4p"}
-MIMO = UVC | {"action1", "pocket2", "pocket4p", "osmo360"}
+MIMO = UVC | {"action1", "pocket2", "osmo360"}
+FRAME_TIMEOUT = 2
+STARTUP_TIMEOUT = 15
+
+
+class CameraUnavailable(ValueError):
+    """A known camera has no recent video."""
 
 @dataclass
 class CaptureSource:
@@ -24,12 +31,13 @@ class CaptureSource:
         if self.model != "generic":
             allowed = UVC if transport != "rtmp" else MIMO
             if self.model not in allowed:
-                raise ValueError(f"DJI {self.model}: transporte {transport} n?o documentado; use Mimo/RTMP quando suportado. Osmo Pocket original n?o suporta live.")
+                raise ValueError(f"DJI {self.model}: transporte {transport} não documentado. "
+                                 "Consulte a matriz de compatibilidade.")
         if transport == "rtmp":
             if not self.device.startswith("rtmp://"):
-                raise ValueError("Mimo requer URL rtmp:// de um servidor RTMP local; n?o ? uma URL SRT")
+                raise ValueError("Mimo requer URL rtmp:// de um servidor RTMP acessível pelo agente")
             return ["-i", self.device]
-        if self.device.startswith("/dev/video"):
+        if self.device.startswith(("/dev/video", "/dev/v4l/")):
             return ["-f", "v4l2", "-video_size", resolution, "-framerate", str(fps), "-i", self.device]
         if self.device.startswith("dshow:"):
             return ["-f", "dshow", "-video_size", resolution, "-framerate", str(fps), "-i", "video=" + self.device[6:]]
@@ -40,22 +48,23 @@ class CaptureSource:
         return ["-i", self.device]
 
 class CameraMixer:
-    """Keep one encoder alive; failed/stale inputs become black after 2 seconds.
+    """Keep one encoder alive. The active input becomes black when video is lost.
 
     Each source owns its decoder and frame buffer. Audio stays in the encoder.
     """
     def __init__(self, sources, resolution, fps, active=""):
         self.sources = [CaptureSource(**s) for s in sources]
         ids = [s.id for s in self.sources]
-        if not ids or len(ids) != len(set(ids)) or any(not i for i in ids):
-            raise ValueError("Cada c?mera requer um ID ?nico e n?o vazio")
+        invalid_ids = any(not isinstance(i, str) or not i.strip() or len(i) > 128 for i in ids)
+        if not ids or invalid_ids or len(ids) != len(set(ids)):
+            raise ValueError("Cada câmera requer um ID único com 1 a 128 caracteres")
         self.active = active or ids[0]
         if self.active not in ids:
-            raise ValueError("C?mera ativa desconhecida")
+            raise ValueError("Câmera ativa desconhecida")
         self.resolution, self.fps = resolution, fps
         w, h = map(int, resolution.split("x"))
         if w <= 0 or h <= 0 or fps <= 0:
-            raise ValueError("Resolu??o e FPS devem ser positivos")
+            raise ValueError("Resolução e FPS devem ser positivos")
         self.black = bytes(w * h * 3)
         self.frames = {}
         self.tasks = []
@@ -66,36 +75,65 @@ class CameraMixer:
 
     def select(self, camera_id):
         if camera_id not in {s.id for s in self.sources}:
-            raise ValueError(f"C?mera desconhecida: {camera_id}")
+            raise ValueError("Câmera desconhecida")
+        if self._recent_frame(camera_id) is None:
+            raise CameraUnavailable("Câmera indisponível: aguarde a chegada de vídeo e tente novamente")
         self.active = camera_id
 
+    def _recent_frame(self, camera_id):
+        sample = self.frames.get(camera_id)
+        if sample and time.monotonic() - sample[1] < FRAME_TIMEOUT:
+            return sample[0]
+        return None
+
     def frame(self):
-        frame, timestamp = self.frames.get(self.active, (self.black, 0))
-        return frame if time.monotonic() - timestamp < 2 else self.black
+        return self._recent_frame(self.active) or self.black
 
     async def _decode(self, source):
         while True:
             process = None
             try:
                 process = await asyncio.create_subprocess_exec(
-                    "ffmpeg", "-hide_banner", "-loglevel", "error",
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
                     *source.arguments(self.resolution, self.fps), "-an",
                     "-vf", f"scale={self.resolution.replace('x', ':')},fps={self.fps}",
                     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
                     limit=len(self.black) * 2)
                 self.processes[source.id] = process
+                timeout = STARTUP_TIMEOUT
                 while True:
-                    data = await process.stdout.readexactly(len(self.black))
+                    data = await self._read_frame(process, timeout)
                     self.frames[source.id] = (data, time.monotonic())
-            except (asyncio.IncompleteReadError, OSError):
-                log.warning("C?mera %s indispon?vel: confira cabo, modo Webcam, dispositivo e servidor Mimo/RTMP; reconectando", source.id)
+                    timeout = FRAME_TIMEOUT
+            except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError):
+                self.frames.pop(source.id, None)
+                log.warning("Câmera %s indisponível. Confira cabo, modo Webcam, dispositivo "
+                            "ou servidor Mimo/RTMP. Reconectando.", source.id)
             finally:
-                if process and process.returncode is None:
-                    process.kill()
-                    await process.wait()
-                self.processes.pop(source.id, None)
+                try:
+                    if process:
+                        if process.returncode is None:
+                            try:
+                                process.kill()
+                            except ProcessLookupError:
+                                pass
+                        await process.communicate()
+                finally:
+                    self.processes.pop(source.id, None)
             await asyncio.sleep(2)
+
+    async def _read_frame(self, process, timeout):
+        read = asyncio.create_task(process.stdout.readexactly(len(self.black)))
+        try:
+            done, _ = await asyncio.wait({read}, timeout=timeout)
+            if not done:
+                raise asyncio.TimeoutError
+            return read.result()
+        finally:
+            read.cancel()
+            await asyncio.gather(read, return_exceptions=True)
 
     async def start(self):
         self.tasks = [asyncio.create_task(self._decode(s)) for s in self.sources]

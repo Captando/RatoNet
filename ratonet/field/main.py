@@ -22,6 +22,7 @@ import websockets
 from ratonet.common.logger import get_logger
 from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
+from ratonet.field.capture import CameraUnavailable
 from ratonet.field.network_monitor import NetworkMonitor
 from ratonet.field.telemetry import TelemetryAggregator
 
@@ -174,12 +175,29 @@ class FieldAgent:
                 raw = await self._ws.recv()
                 msg = json.loads(raw)
                 log.info("Comando recebido: %s", msg.get("type", "unknown"))
-                if msg.get("type") == "select_camera" and self._encoder and self._encoder.mixer:
-                    self._encoder.mixer.select(msg.get("data", {}).get("camera_id", ""))
+                if msg.get("type") == "select_camera":
+                    data = msg["data"]
+                    status, active = self._select_camera(data["camera_id"])
+                    response = ProtocolMessage.create(MessageType.CAMERA_RESULT, self.streamer_id, {
+                        "request_id": data["request_id"], "status": status, "active_camera": active})
+                    await self._ws.send(response.to_json())
             except websockets.ConnectionClosed:
                 raise
             except Exception as exc:
                 log.warning("Comando rejeitado: %s", exc)
+
+    def _select_camera(self, camera_id: str):
+        if not self._encoder or not self._encoder.mixer or not self._encoder.is_running:
+            return "inactive", None
+        mixer = self._encoder.mixer
+        try:
+            mixer.select(camera_id)
+        except CameraUnavailable:
+            log.warning("Câmera %s sem imagem recente. Seleção atual preservada.", camera_id)
+            return "unavailable", mixer.active
+        except ValueError:
+            return "unknown", mixer.active
+        return "selected", mixer.active
 
     async def _start_video(self, config: dict) -> None:
         """Starts video only after the server has reserved the authenticated input."""

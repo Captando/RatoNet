@@ -69,13 +69,9 @@ class SRTEncoder:
         if self.mixer:
             cmd += ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", self.resolution,
                     "-framerate", str(self.fps), "-i", "pipe:0"]
-        elif self.device.startswith(("dshow:", "avfoundation:")):
+        elif self.device.startswith(("dshow:", "avfoundation:", "/dev/video", "/dev/v4l/")):
             from ratonet.field.capture import CaptureSource
             cmd += CaptureSource("single", self.device).arguments(self.resolution, self.fps)
-        elif self.device.startswith("/dev/video"):
-            # V4L2 (Linux — webcam, HDMI capture)
-            cmd += ["-f", "v4l2", "-video_size", self.resolution, "-framerate", str(self.fps)]
-            cmd += ["-i", self.device]
         elif self.device.startswith("avfoundation"):
             # macOS
             cmd += ["-f", "avfoundation", "-framerate", str(self.fps)]
@@ -85,23 +81,23 @@ class SRTEncoder:
             cmd += [
                 "-re", "-f", "lavfi",
                 "-i", f"testsrc=size={self.resolution}:rate={self.fps}",
-                "-f", "lavfi",
-                "-i", f"sine=frequency=1000:sample_rate=48000",
             ]
         else:
             # Tenta como input genérico
             cmd += ["-i", self.device]
 
         if self.audio_device == "silence" or (self.mixer and not self.audio_device):
-            cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"]
+            cmd += ["-re", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
         elif self.audio_device and self.audio_device != "none":
             if self.audio_format not in {"alsa", "pulse", "dshow", "avfoundation"}:
-                raise ValueError("Formato de ?udio inv?lido: alsa, pulse, dshow ou avfoundation")
+                raise ValueError("Formato de áudio inválido: alsa, pulse, dshow ou avfoundation")
             cmd += ["-f", self.audio_format, "-i", self.audio_device, "-map", "0:v:0", "-map", "1:a:0"]
         elif self.audio_device == "none":
             cmd += ["-map", "0:v:0", "-an"]
         elif self.device == "testsrc":
-            cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+            cmd += ["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000",
+                    "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
         else:
             cmd += ["-map", "0:v:0", "-map", "0:a:0?"]
 
@@ -155,9 +151,9 @@ class SRTEncoder:
 
         self._running = True
         self._restart_count = 0
+        await self._launch()
         if self.mixer:
             await self.mixer.start()
-        await self._launch()
 
         # Monitor de saúde em background
         self._monitor_task = asyncio.create_task(self._health_monitor())
@@ -165,16 +161,16 @@ class SRTEncoder:
     async def stop(self) -> None:
         """Para o encoder."""
         self._running = False
+        if self._monitor_task:
+            self._monitor_task.cancel()
+            await asyncio.gather(self._monitor_task, return_exceptions=True)
+            self._monitor_task = None
         if self._pump_task:
             self._pump_task.cancel()
             await asyncio.gather(self._pump_task, return_exceptions=True)
             self._pump_task = None
         if self.mixer:
             await self.mixer.stop()
-        if self._monitor_task:
-            self._monitor_task.cancel()
-            await asyncio.gather(self._monitor_task, return_exceptions=True)
-            self._monitor_task = None
         if self._process and self._process.returncode is None:
             if self.mixer and self._process.stdin:
                 self._process.stdin.close()

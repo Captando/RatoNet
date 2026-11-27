@@ -1,12 +1,18 @@
 import asyncio
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
+from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
-from ratonet.dashboard import db
+from ratonet.dashboard import db, ws_handler
 from ratonet.dashboard.main import app
 from ratonet.dashboard.ws_handler import manager
+from ratonet.field.capture import CameraMixer
+from ratonet.field.main import FieldAgent
 
 
 def test_real_websocket_gps_and_hardware_coexist(tmp_path, monkeypatch):
@@ -35,3 +41,105 @@ def test_real_websocket_gps_and_hardware_coexist(tmp_path, monkeypatch):
                 assert dashboard.receive_json()['data']['streamer']['hardware']['cpu_percent'] == 43
                 field.close()
                 assert dashboard.receive_json()['type'] == 'streamer_offline'
+
+
+def test_camera_cut_acknowledged_by_own_field_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings.database, "path", str(tmp_path / "camera.db"))
+    monkeypatch.setattr(settings.database, "auto_approve", True)
+    mixer = CameraMixer([{"id": "front", "device": "/dev/video0"},
+                         {"id": "side", "device": "/dev/video1"}], "16x16", 10)
+    agent = FieldAgent("test", "ws://localhost/ws/field", enable_video=True)
+    agent._encoder = SimpleNamespace(mixer=mixer, is_running=True)
+
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        streamers = [client.post("/api/register", json={
+            "name": name, "email": f"{name}@example.com"}).json() for name in ("alice", "bob")]
+        alice, bob = streamers
+
+        def cut(streamer, camera_id):
+            return client.post("/api/me/camera", params={"api_key": streamer["api_key"]},
+                               json={"camera_id": camera_id})
+
+        def connect(streamer, suffix=""):
+            return client.websocket_connect(f"/ws/field/{streamer['id']}?key={streamer['api_key']}{suffix}")
+
+        def reply(ws, streamer, command, status, active=None):
+            ws.send_json(ProtocolMessage.create(MessageType.CAMERA_RESULT, streamer["id"], {
+                "request_id": command["data"]["request_id"], "status": status,
+                "active_camera": active}).model_dump(mode="json"))
+
+        assert cut({"api_key": "invalid"}, "side").status_code == 401
+        assert cut({"api_key": alice["pull_key"]}, "side").status_code == 401
+        assert cut(alice, "side").status_code == 409
+        forbidden_target = client.post("/api/me/camera", params={"api_key": alice["api_key"]},
+                                       json={"camera_id": "side", "streamer_id": bob["id"]})
+        assert forbidden_target.status_code == 422
+        with connect(alice, "&source=gps") as gps, connect(alice) as field, connect(bob) as other:
+            for ws in (gps, field, other):
+                assert ws.receive_json()["type"] == "session_ready"
+
+            request = pool.submit(cut, alice, "side")
+            command = field.receive_json()
+            assert command["type"] == "select_camera"
+            assert command["data"]["camera_id"] == "side"
+            reply(other, bob, command, "selected")
+            reply(gps, alice, command, "selected")
+            # A command to Bob proves it is routed independently while Alice waits.
+            other_request = pool.submit(cut, bob, "side")
+            other_command = other.receive_json()
+            assert other_command["data"]["request_id"] != command["data"]["request_id"]
+            reply(other, bob, other_command, "inactive")
+            assert other_request.result(timeout=6).status_code == 409
+            assert not request.done()
+            reply(field, alice, command, *agent._select_camera("side"))
+            rejected = request.result(timeout=6)
+            assert rejected.status_code == 409
+            assert rejected.json()["detail"]["status"] == "unavailable"
+            assert rejected.json()["detail"]["active_camera"] == "front"
+            assert mixer.active == "front"
+
+            request = pool.submit(cut, alice, "missing")
+            command = field.receive_json()
+            reply(field, alice, command, *agent._select_camera("missing"))
+            unknown = request.result(timeout=6)
+            assert unknown.status_code == 404
+            assert unknown.json()["detail"]["active_camera"] == "front"
+            assert mixer.active == "front"
+
+            mixer.frames["side"] = (mixer.black, time.monotonic())
+            request = pool.submit(cut, alice, "side")
+            command = field.receive_json()
+            reply(field, alice, command, *agent._select_camera("side"))
+            selected = request.result(timeout=6)
+            assert selected.status_code == 200
+            assert selected.json() == {"status": "selected", "camera_id": "side"}
+            assert mixer.active == "side"
+
+            request = pool.submit(cut, alice, "front")
+            assert field.receive_json()["data"]["camera_id"] == "front"
+            field.close()
+            assert request.result(timeout=3).status_code == 409
+
+            monkeypatch.setattr(ws_handler, "CAMERA_COMMAND_TIMEOUT", .2)
+            assert cut(bob, "side").status_code == 504
+            assert not manager._camera_requests
+
+
+async def test_field_agent_receives_cut_and_reports_active_camera():
+    agent = FieldAgent("streamer", "ws://localhost/ws/field", enable_video=True)
+    mixer = CameraMixer([{"id": "front", "device": "/dev/video0"}], "16x16", 10)
+    agent._encoder = SimpleNamespace(mixer=mixer, is_running=True)
+    agent._running = True
+    ws = AsyncMock()
+    ws.recv.return_value = '{"type":"select_camera","data":{"camera_id":"missing","request_id":"check"}}'
+    agent._ws = ws
+
+    async def finish(_):
+        agent._running = False
+
+    ws.send.side_effect = finish
+    await asyncio.wait_for(agent._receive_loop(), 1)
+    response = ProtocolMessage.model_validate_json(ws.send.call_args.args[0])
+    assert response.type == MessageType.CAMERA_RESULT
+    assert response.streamer_id == "streamer"
+    assert response.data == {"request_id": "check", "status": "unknown", "active_camera": "front"}

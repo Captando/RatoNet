@@ -348,15 +348,26 @@ async def get_status():
 
 
 class CameraSelection(BaseModel):
+    model_config = {"extra": "forbid"}
     camera_id: str = Field(min_length=1, max_length=128)
 
 
 @router.post("/me/camera")
 async def select_camera(selection: CameraSelection, api_key: str = Query(...)):
-    """Send a camera cut only to the authenticated streamer's field session."""
+    """Request and confirm a cut on the authenticated streamer's field session."""
     streamer = await _get_current_streamer(api_key)
-    ws = manager.field_agents.get(streamer["id"])
-    if not ws:
-        raise HTTPException(status_code=409, detail="Field agent desconectado")
-    await ws.send_json({"type": "select_camera", "data": selection.model_dump()})
-    return {"status": "sent", "camera_id": selection.camera_id}
+    if not streamer["approved"]:
+        raise HTTPException(status_code=403, detail="Streamer não aprovado")
+    result, active = await manager.select_camera(streamer["id"], selection.camera_id)
+    if result == "selected":
+        return {"status": result, "camera_id": selection.camera_id}
+    code, detail = {
+        "disconnected": (409, "Field agent desconectado"),
+        "inactive": (409, "Troca de câmeras indisponível nesta sessão"),
+        "unavailable": (409, "Câmera sem vídeo recente. A seleção atual foi preservada."),
+        "unknown": (404, "Câmera desconhecida"),
+        "timeout": (504, "Field agent não confirmou a troca"),
+    }[result]
+    raise HTTPException(status_code=code, detail={
+        "status": result, "message": detail, "active_camera": active,
+    })

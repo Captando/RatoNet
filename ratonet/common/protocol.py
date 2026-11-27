@@ -28,6 +28,7 @@ class MessageType(str, Enum):
     HEALTH = "health"
     STREAM_STATUS = "stream_status"
     COMMAND = "command"
+    CAMERA_RESULT = "camera_result"
 
 
 class ProtocolMessage(BaseModel):
