@@ -92,8 +92,12 @@ async def test_negotiated_video_reaches_two_rtmp_destinations(tmp_path, monkeypa
             assert int(video['nb_read_frames']) > 30
             assert any(s['codec_name'] == 'aac' for s in streams)
         await agent._stop_video()
-        await asyncio.sleep(6)
-        assert relay.health().state == HealthState.DOWN
+        # FFmpeg can report buffered SRT/tee frames after the sender stops.
+        # Measure the state transition instead of assuming when the last frame arrived.
+        async def wait_for_down():
+            while relay.health().state != HealthState.DOWN:
+                await asyncio.sleep(.1)
+        await asyncio.wait_for(wait_for_down(), 15)
         await manager.disconnect_field('media-test', ws)
         assert manager.port_allocator.get_port('media-test') is None
     finally:

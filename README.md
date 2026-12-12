@@ -454,6 +454,8 @@ Se outra conexão com a mesma API key assumir a sessão (close 4000, "Sessão su
 
 Áudio com `--video`: câmera V4L2 (`/dev/videoN`) só entrega imagem. Indique o dispositivo ALSA da placa de captura ou do microfone em `FIELD_AUDIO_DEVICE` (por exemplo `hw:1,0`; liste com `arecord -l`). Vazio, o encoder manda silêncio, para os destinos RTMP receberem uma faixa de áudio. No macOS, use `FIELD_VIDEO_DEVICE=avfoundation:0:0` (índices de vídeo e áudio de `ffmpeg -f avfoundation -list_devices true -i ""`). Erros do FFmpeg aparecem no log como WARNING.
 
+Para usar câmeras DJI Osmo por USB ou DJI Mimo/RTMP, várias câmeras com reserva automática e corte confirmado, consulte o [guia de captura e troca de câmera](hardware-streamer/README.md#captura-dji-osmo-e-troca-de-câmera).
+
 ### 6. Rodar como serviço (auto-start no boot)
 
 Com o agente ligado desde o boot, a telemetria chega ao painel e aos overlays, mas o mapa público só mostra você (posição e selo Live) quando há vídeo chegando à VPS ou a PWA está compartilhando a posição. O equipamento ligado em casa não aparece no mapa.
@@ -596,6 +598,7 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | GET | `/api/me/destinations` | api_key | Lista destinos de stream (URLs mascaradas) |
 | GET | `/api/me/destinations/full` | api_key | Lista destinos com URLs completas (para painel) |
 | PUT | `/api/me/destinations` | api_key | Configura até 5 destinos RTMP (Twitch, YouTube, etc.) |
+| POST | `/api/me/camera` | api_key | Corta para outra câmera do agente e espera a confirmação (conta confirmada pelo admin) |
 | GET | `/api/me/livepix` | api_key | Token LivePix configurado |
 | PUT | `/api/me/livepix` | api_key | Salvar token LivePix |
 | GET | `/api/map` | — | URL dos tiles e atribuição do mapa público |
@@ -628,6 +631,8 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | `/ws/field/{id}?source=gps` | Bidirecional | Presença da PWA; coordenadas são confirmadas via REST |
 
 Em `/ws/field`, a primeira mensagem do cliente deve ser `{"type": "auth", "key": "SUA_API_KEY"}`, em até 10 s. Key errada ou JSON inválido fecham com 4001; sem a auth em 10 s, 4008 (o cliente deve reconectar: em 4G lento a mensagem atrasa); cadastro não aprovado, 4003; excesso de falhas do mesmo IP, 4029. `?key=` na URL ainda é aceito para clientes antigos.
+
+Troca de câmera: `POST /api/me/camera` manda ao field agent da própria sessão `{"type": "select_camera", "data": {"camera_id": ..., "request_id": ...}}`, e o agente responde com a mensagem `camera_result` (`request_id`, `status` e `active_camera`). Só a sessão `source=field` que recebeu o comando pode confirmá-lo; sem resposta em 5 s, a rota devolve 504.
 
 ---
 

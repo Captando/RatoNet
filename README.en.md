@@ -42,6 +42,7 @@ The Portuguese [README.md](README.md) is the full reference: hardware guide, API
 - **Multi-streamer**: up to 25 streamers at once by default (`SRT_MAX_STREAMERS`), each with a 4-port block in `9000-9099/udp`.
 - **RTMP relay**: up to 5 destinations per streamer (Twitch, YouTube, Kick or custom), one FFmpeg per streamer, destinations recover independently. Stream URLs are masked in `GET /api/me/destinations`; the owner's panel reads them unmasked.
 - **Telemetry**: GPS via gpsd; CPU, temperature, RAM, disk and battery via psutil; RTT, jitter, packet loss and bandwidth per network interface; Starlink (experimental, needs extra gRPC protos).
+- **Multi-camera capture**: DJI Osmo over USB (UVC) or DJI Mimo (RTMP) and other webcams opened in parallel (`FIELD_CAMERA_SOURCES`). Cuts without black frames, confirmed by the agent (`POST /api/me/camera`), and an automatic cut to the first ready backup after 2 s without frames. See [hardware-streamer/README.md](hardware-streamer/README.md#captura-dji-osmo-e-troca-de-câmera) (Portuguese).
 - **Video health**: based on frames FFmpeg actually receives. States UNKNOWN, HEALTHY, DEGRADED (over 2.5 s without frames) and DOWN (over 5 s).
 - **OBS automation**: switches between the `LIVE` and `BRB` scenes over OBS WebSocket, with configurable delays to avoid flapping.
 - **Public map** (`/`): Leaflet served locally, OpenStreetMap tiles by default, heading-aware markers with name, speed and trail. Place names come from Nominatim reverse geocoding.
@@ -138,7 +139,10 @@ Copy `.env.example` to `.env`. Main variables:
 | `OBS_STREAMER_ID` | empty | Streamer whose video health drives OBS; empty disables scene switching |
 | `OBS_SCENE_LIVE` / `OBS_SCENE_BRB` | `LIVE` / `BRB` | Scene names |
 | `FIELD_SERVER_WS_URL` | `ws://localhost:8000/ws/field` | Agent: server to connect to. Server: URL handed to streamers; left at the default, it is derived from the request (`https` gives `wss`) |
-| `FIELD_VIDEO_DEVICE` / `FIELD_AUDIO_DEVICE` | `/dev/video0` / empty (silence) | Capture devices on the field agent |
+| `FIELD_VIDEO_DEVICE` / `FIELD_AUDIO_DEVICE` | `/dev/video0` / empty | Capture devices on the field agent. Empty audio: silence for `/dev/videoN`, DirectShow without `:audio=`, AVFoundation without an audio index (`0:none`) and multi-camera, the input's own audio otherwise; `silence` and `none` force it |
+| `FIELD_AUDIO_FORMAT` | `alsa` | Backend of `FIELD_AUDIO_DEVICE`: `alsa`, `pulse`, `dshow` or `avfoundation` |
+| `FIELD_CAMERA_SOURCES` | `[]` | JSON list of cameras in backup priority order (`id`, `device`, optional `model` and `transport`); empty uses `FIELD_VIDEO_DEVICE` |
+| `FIELD_ACTIVE_CAMERA` | empty (first) | Camera `id` on air at start |
 
 **Map tiles.** The default is the OpenStreetMap tile server. Its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) does not allow heavy traffic. If your map gets many visitors, set `DASHBOARD_MAP_TILE_URL` to another provider and `DASHBOARD_MAP_ATTRIBUTION` to the credit that provider requires. Visitors' browsers download the tiles directly.
 

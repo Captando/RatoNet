@@ -22,6 +22,7 @@ import websockets
 from ratonet.common.logger import get_logger
 from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
+from ratonet.field.capture import CameraUnavailable
 from ratonet.field.network_monitor import NetworkMonitor
 from ratonet.field.setup import is_insecure_ws
 from ratonet.field.telemetry import TelemetryAggregator
@@ -70,6 +71,7 @@ class FieldAgent:
         # Video (lazy import para evitar dependência quando não usado)
         self._encoder = None
         self._bonding = None
+        self._last_camera = ""  # corte manual ou automático sobrevive à queda do WebSocket
 
     async def start(self) -> None:
         """Inicia o agente de campo."""
@@ -188,15 +190,36 @@ class FieldAgent:
                 raw = await self._ws.recv()
                 msg = json.loads(raw)
                 log.info("Comando recebido: %s", msg.get("type", "unknown"))
-                # TODO: processar comandos (restart encoder, change bitrate, etc.)
+                if msg.get("type") == "select_camera":
+                    data = msg["data"]
+                    if not isinstance(data.get("request_id"), str):
+                        raise ValueError("select_camera sem request_id")
+                    status, active = self._select_camera(data.get("camera_id"))
+                    response = ProtocolMessage.create(MessageType.CAMERA_RESULT, self.streamer_id, {
+                        "request_id": data["request_id"], "status": status, "active_camera": active})
+                    await self._ws.send(response.to_json())
             except websockets.ConnectionClosed:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Comando rejeitado: %s", exc)
+
+    def _select_camera(self, camera_id: str):
+        if not self._encoder or not self._encoder.mixer or not self._encoder.is_running:
+            return "inactive", None
+        mixer = self._encoder.mixer
+        if not isinstance(camera_id, str) or not 1 <= len(camera_id) <= 128:
+            return "unknown", mixer.active
+        try:
+            mixer.select(camera_id)
+        except CameraUnavailable:
+            log.warning("Câmera %s sem imagem recente. Seleção atual preservada.", camera_id)
+            return "unavailable", mixer.active
+        except ValueError:
+            return "unknown", mixer.active
+        return "selected", mixer.active
 
     async def _start_video(self, config: dict) -> None:
         """Starts video only after the server has reserved the authenticated input."""
-        from ratonet.field.encoder import SRTEncoder
         from ratonet.field.bonding import SRTLASender
 
         if not config:
@@ -212,21 +235,30 @@ class FieldAgent:
             if not await self._bonding.start():
                 raise RuntimeError("Não foi possível iniciar srtla_send")
             output = self._bonding.get_primary_srt_url()
-        self._encoder = SRTEncoder(
-            device=settings.field.video_device,
-            audio_device=settings.field.audio_device,
-            bitrate=settings.field.video_bitrate,
-            resolution=settings.field.video_resolution, codec=settings.field.video_codec,
-            srt_url=output, latency_ms=config["latency_ms"], passphrase=config["passphrase"])
+        self._encoder = _video_encoder(output, self._last_camera, latency_ms=config["latency_ms"],
+                                       passphrase=config["passphrase"])
         await self._encoder.start()
 
     async def _stop_video(self) -> None:
         if self._encoder:
+            if self._encoder.mixer:
+                self._last_camera = self._encoder.mixer.active
             await self._encoder.stop()
             self._encoder = None
         if self._bonding:
             await self._bonding.stop()
             self._bonding = None
+
+
+def _video_encoder(srt_url: str, active_camera: str = "", **kwargs):
+    """SRTEncoder com a configuração de vídeo do .env."""
+    from ratonet.field.encoder import SRTEncoder
+    field = settings.field
+    return SRTEncoder(
+        device=field.video_device, audio_device=field.audio_device, audio_format=field.audio_format,
+        bitrate=field.video_bitrate, resolution=field.video_resolution, codec=field.video_codec,
+        fps=field.video_fps, sources=field.camera_sources,
+        active_camera=active_camera or field.active_camera, srt_url=srt_url, **kwargs)
 
 
 def main() -> None:
@@ -264,6 +296,12 @@ def main() -> None:
     if is_insecure_ws(args.server) and not args.allow_insecure:
         parser.error(f"{args.server} usa ws:// sem TLS: a API key e a senha SRT trafegariam "
                      "em claro. Use wss:// ou, só em rede confiável, --allow-insecure")
+    if args.video:
+        # Depois do session_ready o erro viraria reconexão em loop, com porta e relay reservados no servidor.
+        try:
+            _video_encoder("srt://localhost:1")._build_command()
+        except (ValueError, TypeError, AttributeError) as e:
+            parser.error(f"Configuração de vídeo inválida: {e}")
 
     agent = FieldAgent(
         streamer_id=args.id,

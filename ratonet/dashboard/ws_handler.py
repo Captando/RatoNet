@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from ratonet.common.logger import get_logger
@@ -25,6 +25,7 @@ from ratonet.server.relay import StreamerRelayManager
 from ratonet.server.srt_receiver import PortAllocator, SRTLAReceiver
 
 log = get_logger("ws")
+CAMERA_COMMAND_TIMEOUT = 5
 
 MAX_DASHBOARD_CLIENTS = 1000
 MAX_DASHBOARD_PER_IP = 20  # sem isso, uma máquina só ocupa o teto global e tira o mapa do ar
@@ -48,6 +49,7 @@ class ConnectionManager:
         self._dashboards_per_ip: Counter = Counter()
         self.field_agents: Dict[str, WebSocket] = {}
         self.gps_agents: Dict[str, WebSocket] = {}
+        self._camera_requests = {}
         self.streamers: Dict[str, Streamer] = {}
         self.streamer_relay = StreamerRelayManager()
         self.port_allocator = PortAllocator(settings.srt.base_port, settings.srt.max_links,
@@ -83,6 +85,8 @@ class ConnectionManager:
         self.srtla_receivers.clear()
         if self._obs:
             self._obs.disconnect()
+        for ws in self.field_agents.values():
+            self._cancel_camera_requests(ws)
         self.field_agents.clear()
         self.gps_agents.clear()
         self.dashboard_clients.clear()
@@ -173,6 +177,8 @@ class ConnectionManager:
             previous = sessions.get(streamer_id)
             sessions[streamer_id] = ws
             if previous and previous is not ws:
+                if source == "field":
+                    self._cancel_camera_requests(previous)
                 await close_quietly(previous, 4000, "Sessão substituída")
             streamer = self.ensure_streamer(streamer_data)
             if source == "field":
@@ -224,6 +230,7 @@ class ConnectionManager:
                 return  # A late disconnect must not remove the replacement session.
             sessions.pop(streamer_id, None)
             if source == "field":
+                self._cancel_camera_requests(ws)
                 await self._stop_video(streamer_id)
                 if streamer_id in self.streamers:
                     previous = self.streamers[streamer_id].health.state
@@ -240,6 +247,7 @@ class ConnectionManager:
             for sessions in (self.field_agents, self.gps_agents):
                 ws = sessions.pop(streamer_id, None)
                 if ws:
+                    self._cancel_camera_requests(ws)
                     await close_quietly(ws, code, reason)
             await self._stop_video(streamer_id)
             await self._remove_live(streamer_id)
@@ -324,6 +332,37 @@ class ConnectionManager:
             self._geocoding[streamer_id] = asyncio.create_task(self._update_location(streamer_id, gps))
         return True
 
+    def _cancel_camera_requests(self, ws: WebSocket) -> None:
+        for owner, result in self._camera_requests.values():
+            if owner is ws and not result.done():
+                result.set_result(("disconnected", None))
+
+    async def select_camera(self, streamer_id: str, camera_id: str):
+        async def send_and_wait():
+            if streamer_id not in self.field_agents:
+                return "disconnected", None  # sem sessão: não recria o lock (ver disconnect_field)
+            # connect_field segura este lock até mandar session_ready; o corte não pode chegar antes.
+            async with self._locks[streamer_id]:
+                ws = self.field_agents.get(streamer_id)
+            if ws is None:
+                return "disconnected", None
+            request_id = secrets.token_hex(16)
+            result = asyncio.get_running_loop().create_future()
+            self._camera_requests[request_id] = (ws, result)
+            try:
+                await ws.send_json({"type": "select_camera", "data": {
+                    "camera_id": camera_id, "request_id": request_id}})
+                return await result
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                return "disconnected", None
+            finally:
+                self._camera_requests.pop(request_id, None)
+
+        try:
+            return await asyncio.wait_for(send_and_wait(), CAMERA_COMMAND_TIMEOUT)
+        except asyncio.TimeoutError:
+            return "timeout", None
+
     async def handle_field_message(self, streamer_id: str, raw: str,
                                    ws: WebSocket = None, source: str = "field") -> None:
         sessions = self.gps_agents if source == "gps" else self.field_agents
@@ -335,6 +374,17 @@ class ConnectionManager:
         try:
             msg = ProtocolMessage.model_validate_json(raw)
             if msg.streamer_id != streamer_id:
+                return
+            if msg.type == MessageType.CAMERA_RESULT:
+                request_id = msg.data.get("request_id")
+                status = msg.data.get("status")
+                active = msg.data.get("active_camera")
+                if source == "field" and ws is not None and isinstance(request_id, str):
+                    pending = self._camera_requests.get(request_id)
+                    if (pending and pending[0] is ws and not pending[1].done()
+                            and (active is None or isinstance(active, str) and 1 <= len(active) <= 128)
+                            and status in ("selected", "unknown", "unavailable", "inactive")):
+                        pending[1].set_result((status, active))
                 return
             if msg.type == MessageType.GPS:
                 recorded_at = msg.data.get("recorded_at")

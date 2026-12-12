@@ -26,6 +26,7 @@ class MessageType(str, Enum):
     NETWORK = "network"
     STARLINK = "starlink"
     HEALTH = "health"  # agentes antigos ainda mandam; o servidor ignora (saúde vem do vídeo)
+    CAMERA_RESULT = "camera_result"  # confirmação do agente para o comando select_camera
 
 
 class ProtocolMessage(BaseModel):

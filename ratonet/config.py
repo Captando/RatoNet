@@ -63,10 +63,16 @@ class FieldConfig(EnvSettings):
     starlink_addr: str = Field(default="192.168.100.1:9200", description="Endereço gRPC do Starlink dish")
     network_interfaces: Annotated[List[str], NoDecode] = Field(default_factory=list, description="Interfaces de rede para bonding")
     video_device: str = Field(default="/dev/video0", description="Dispositivo de captura de vídeo")
-    audio_device: str = Field(default="", description="Dispositivo ALSA de áudio para /dev/videoN (ex.: hw:1,0); vazio = silêncio")
+    audio_device: str = Field(
+        default="", description="Áudio mestre (ex.: hw:1,0 com alsa); silence, none, ou vazio: silêncio "
+                                "para V4L2/DirectShow/multicâmera e áudio da própria entrada nas demais")
+    audio_format: str = Field(default="alsa", description="Backend de FIELD_AUDIO_DEVICE: alsa, pulse, dshow ou avfoundation")
     video_bitrate: str = Field(default="4000k", description="Bitrate do vídeo")
     video_resolution: str = Field(default="1920x1080", description="Resolução do vídeo")
     video_codec: str = Field(default="libx264", description="Codec de vídeo")
+    video_fps: int = Field(default=30, ge=1, le=120)
+    camera_sources: List[dict] = Field(default_factory=list, description="JSON: id, device, model, transport")
+    active_camera: str = Field(default="", description="ID inicial em camera_sources; vazio = a primeira")
 
     @field_validator("network_interfaces", mode="before")
     @classmethod

@@ -448,3 +448,31 @@ async def get_status():
         "dashboard_clients": len(manager.dashboard_clients),
         "field_agents": len(manager.field_agents),
     }
+
+
+class CameraSelection(BaseModel):
+    model_config = {"extra": "forbid"}
+    camera_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/me/camera")
+async def select_camera(selection: CameraSelection, streamer: CurrentStreamer):
+    """Pede o corte ao field agent do próprio streamer e espera a confirmação."""
+    if not streamer["approved"]:
+        raise HTTPException(status_code=403, detail="Streamer não aprovado")
+    # Mesma regra do /ws/field: conta aprovada automaticamente não tem vídeo até o admin confirmar.
+    if not streamer["approved_by_admin"]:
+        raise HTTPException(status_code=403, detail="Vídeo liberado só depois que o admin confirmar a conta")
+    result, active = await manager.select_camera(streamer["id"], selection.camera_id)
+    if result == "selected":
+        return {"status": result, "camera_id": selection.camera_id}
+    code, detail = {
+        "disconnected": (409, "Field agent desconectado"),
+        "inactive": (409, "Troca de câmeras indisponível nesta sessão"),
+        "unavailable": (409, "Câmera sem vídeo recente. A seleção atual foi preservada."),
+        "unknown": (404, "Câmera desconhecida"),
+        "timeout": (504, "Field agent não confirmou a troca"),
+    }[result]
+    raise HTTPException(status_code=code, detail={
+        "status": result, "message": detail, "active_camera": active,
+    })

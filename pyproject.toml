@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ratonet"
-version = "1.0.0"
+version = "1.1.0"
 description = "Plataforma open-source para streaming IRL com bonding, telemetria e monitoramento em tempo real"
 readme = "README.md"
 license = {text = "MIT"}

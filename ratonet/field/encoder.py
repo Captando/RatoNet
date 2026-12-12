@@ -20,6 +20,16 @@ if TYPE_CHECKING:
 
 log = get_logger("encoder")
 
+VIDEO_ONLY_DEVICES = ("/dev/video", "/dev/v4l/", "dshow:")  # capturas sem faixa de áudio própria
+
+
+def _video_only(device: str) -> bool:
+    """Captura simples sem áudio próprio: V4L2, DirectShow sem ':audio=' e AVFoundation sem índice de áudio."""
+    if device.startswith("avfoundation:"):
+        spec = device.split(":", 1)[1]
+        return ":" not in spec or spec.rsplit(":", 1)[1] in ("", "none")
+    return device.startswith(VIDEO_ONLY_DEVICES) and ":audio=" not in device
+
 
 class SRTEncoder:
     """Gerencia pipeline FFmpeg → SRT."""
@@ -36,9 +46,16 @@ class SRTEncoder:
         latency_ms: int = 500,
         passphrase: str = "",
         audio_device: str = "",
+        audio_format: str = "alsa",
+        sources=None,
+        active_camera: str = "",
     ) -> None:
+        from ratonet.field.capture import CameraMixer
+        self.mixer = CameraMixer(sources, resolution, fps, active_camera) if sources else None
+        self._pump_task = None
         self.device = device
         self.audio_device = audio_device
+        self.audio_format = audio_format
         self.bitrate = bitrate
         self.resolution = resolution
         self.codec = codec
@@ -65,30 +82,46 @@ class SRTEncoder:
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
 
         # Input — detecta tipo de dispositivo
-        if self.device.startswith("/dev/video"):
-            # V4L2 (Linux — webcam, HDMI capture)
-            cmd += ["-f", "v4l2", "-video_size", self.resolution, "-framerate", str(self.fps)]
-            cmd += ["-i", self.device]
-            # V4L2 só traz vídeo; webcam e placa de captura expõem o áudio como dispositivo ALSA.
-            # Sem ele, silêncio: os destinos RTMP esperam uma faixa de áudio.
-            cmd += (["-f", "alsa", "-i", self.audio_device] if self.audio_device
-                    else ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
-        elif self.device.startswith("avfoundation:"):
-            # macOS: "avfoundation:VÍDEO:ÁUDIO" (ex.: avfoundation:0:0), índices de
-            # ffmpeg -f avfoundation -list_devices true -i ""
-            cmd += ["-f", "avfoundation", "-framerate", str(self.fps)]
-            cmd += ["-i", self.device.split(":", 1)[1]]
+        if self.mixer:
+            cmd += ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", self.resolution,
+                    "-framerate", str(self.fps), "-i", "pipe:0"]
+        elif self.device.startswith(("dshow:", "avfoundation:") + VIDEO_ONLY_DEVICES):
+            # V4L2 (Linux), DirectShow (Windows) ou macOS "avfoundation:VÍDEO:ÁUDIO" (ex.: avfoundation:0:0,
+            # índices de ffmpeg -f avfoundation -list_devices true -i "")
+            from ratonet.field.capture import CaptureSource
+            cmd += CaptureSource("single", self.device).arguments(self.resolution, self.fps)
         elif self.device == "testsrc":
             # Fonte de teste (para desenvolvimento)
             cmd += [
                 "-re", "-f", "lavfi",
                 "-i", f"testsrc=size={self.resolution}:rate={self.fps}",
-                "-f", "lavfi",
-                "-i", f"sine=frequency=1000:sample_rate=48000",
             ]
         else:
             # Tenta como input genérico
             cmd += ["-i", self.device]
+
+        # Mixer e capturas só de imagem: sem FIELD_AUDIO_DEVICE vai silêncio,
+        # porque os destinos RTMP esperam uma faixa de áudio.
+        audio = self.audio_device or ("silence" if self.mixer or _video_only(self.device) else "")
+        if audio == "none":
+            cmd += ["-map", "0:v:0", "-an"]
+        elif not audio and self.device != "testsrc":
+            cmd += ["-map", "0:v:0", "-map", "0:a:0?"]  # áudio da própria entrada, se houver
+        else:
+            if audio == "silence":
+                cmd += ["-re", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+            elif audio:
+                if self.audio_format not in {"alsa", "pulse", "dshow", "avfoundation"}:
+                    raise ValueError("Formato de áudio inválido: alsa, pulse, dshow ou avfoundation")
+                cmd += ["-f", self.audio_format, "-i", audio]
+            else:
+                cmd += ["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]
+            cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+            # Captura simples: áudio à parte nunca acaba e, sem -shortest, a câmera cai, o FFmpeg segue
+            # só com o áudio e o monitor não relança. O mixer nunca para de mandar imagem: ali -shortest
+            # só serve ao stop com silêncio, e com microfone derrubaria a live quando ele desconecta.
+            if not self.mixer or audio == "silence":
+                cmd.append("-shortest")
 
         # Encode
         cmd += [
@@ -113,9 +146,6 @@ class SRTEncoder:
         if self.passphrase:
             params.update({"passphrase": self.passphrase, "pbkeylen": "16"})
 
-        if self.device.startswith("/dev/video"):
-            # Sem isso, a câmera cai e o FFmpeg segue só com o áudio: nunca sai, e o monitor não relança.
-            cmd.append("-shortest")
         cmd += [
             "-f", "mpegts",
             urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), "")),
@@ -144,6 +174,8 @@ class SRTEncoder:
         self._running = True
         self._restart_count = 0
         await self._launch()
+        if self.mixer:
+            await self.mixer.start()
 
         # Monitor de saúde em background
         self._monitor_task = asyncio.create_task(self._health_monitor())
@@ -155,8 +187,17 @@ class SRTEncoder:
             self._monitor_task.cancel()
             await asyncio.gather(self._monitor_task, return_exceptions=True)
             self._monitor_task = None
+        if self._pump_task:
+            self._pump_task.cancel()
+            await asyncio.gather(self._pump_task, return_exceptions=True)
+            self._pump_task = None
+        if self.mixer:
+            await self.mixer.stop()
         if self._process and self._process.returncode is None:
-            self._process.terminate()
+            if self.mixer and self._process.stdin:
+                self._process.stdin.close()
+            else:
+                self._process.terminate()
             try:
                 await asyncio.wait_for(self._process.wait(), timeout=5)
             except asyncio.TimeoutError:
@@ -177,9 +218,15 @@ class SRTEncoder:
 
         self._process = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE if self.mixer else None,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
+        if self.mixer:
+            if self._pump_task:
+                self._pump_task.cancel()
+                await asyncio.gather(self._pump_task, return_exceptions=True)
+            self._pump_task = asyncio.create_task(self.mixer.pump(self._process.stdin))
         log.info("FFmpeg PID: %d", self._process.pid)
 
         # Log stderr em background

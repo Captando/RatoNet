@@ -4,8 +4,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | Yes       |
-| Commits on `main` before v1.0.0 | No. Upgrade to 1.0.x |
+| 1.1.x   | Yes       |
+| 1.0.x   | No. Upgrade to 1.1.x |
+| Commits on `main` before v1.0.0 | No. Upgrade to 1.1.x |
 
 ## Reporting a vulnerability
 

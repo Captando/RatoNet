@@ -379,6 +379,31 @@ def test_api_key_failures_are_rate_limited_rest_and_ws(client):
     ws.__exit__(None, None, None)
 
 
+def test_camera_cut_uses_bearer_and_admin_video_rule(client, monkeypatch):
+    def cut(headers):
+        return client.post('/api/me/camera', headers=headers, json={'camera_id': 'a'})
+    s = register(client)  # DB_AUTO_APPROVE: aprovado, mas sem a confirmação do admin que libera vídeo
+    response = cut(bearer(s['api_key']))
+    assert response.status_code == 403 and response.headers['Cache-Control'] == 'no-store'
+    monkeypatch.setattr(settings.database, 'auto_approve', False)
+    pending = register(client, 'p@example.com')
+    assert cut(bearer(pending['api_key'])).json()['detail'] == 'Streamer não aprovado'
+    client.post(f"/api/admin/streamers/{s['id']}/approve", headers=bearer(ADMIN_TOKEN))
+    assert cut(bearer(s['api_key'])).json()['detail']['status'] == 'disconnected'
+    for _ in range(20):
+        assert cut(bearer('rn_guess')).status_code == 401
+    assert cut(bearer('rn_guess')).status_code == 429
+    assert cut(bearer(s['api_key'])).status_code == 409  # a key válida passa do IP bloqueado
+    # Surrogate solto no corpo (valor ou chave a mais) é 422, não 500 com traceback.
+    for body in (b'{"camera_id": "\\ud800"}', b'{"camera_id": "a", "\\ud800": 1}'):
+        response = client.post('/api/me/camera', headers={**bearer(s['api_key']),
+                                'Content-Type': 'application/json'}, content=body)
+        assert response.status_code == 422 and response.json()['detail']
+    response = client.post('/api/register', headers={'Content-Type': 'application/json'},
+                           content=b'{"name": "\\ud800", "email": "q@example.com"}')
+    assert response.status_code == 422
+
+
 def test_rate_limit_key_groups_ipv6_by_64():
     def key(host):
         return ratelimit.client_key(SimpleNamespace(client=SimpleNamespace(host=host)))

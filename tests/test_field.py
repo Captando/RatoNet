@@ -291,3 +291,51 @@ async def test_encoder_backoff_resets_after_stable_run(monkeypatch):
         monkeypatch.setattr(encoder, '_launch', launch)
         await encoder._health_monitor()
         assert delays == [2, expected]
+
+
+@pytest.mark.parametrize('sources,active,audio_format,ok', [
+    ([{'id': 'dji', 'device': '/dev/video0', 'model': 'Action4'}], '', 'alsa', False),
+    ([{'id': 'dji', 'device': '/dev/video0', 'model': 'action1', 'transport': 'uvc'}], '', 'alsa', False),
+    ([{'id': 'dji', 'device': '/dev/video0', 'extra': 1}], '', 'alsa', False),
+    ([{'id': 'dji', 'device': '/dev/video0'}], 'outra', 'alsa', False),
+    ([{'id': 'dji', 'device': '/dev/video0'}], '', 'alsa2', False),
+    ([{'id': 'dji', 'device': '/dev/video0', 'model': 'action4'}], 'dji', 'alsa', True),
+])
+def test_video_config_fails_at_boot_not_after_session(monkeypatch, sources, active, audio_format, ok):
+    """Erro de configuração de vídeo depois do session_ready vira reconexão em loop no servidor."""
+    import sys
+    from ratonet.field import main as field_main
+
+    def started():
+        raise SystemExit(0)  # passou das checagens e chegou a iniciar o loop
+
+    monkeypatch.setattr(field_main.settings.field, 'api_key', 'rn_x')
+    monkeypatch.setattr(field_main.settings.field, 'camera_sources', sources)
+    monkeypatch.setattr(field_main.settings.field, 'active_camera', active)
+    monkeypatch.setattr(field_main.settings.field, 'audio_device', 'hw:1,0')
+    monkeypatch.setattr(field_main.settings.field, 'audio_format', audio_format)
+    monkeypatch.setattr(field_main, 'FieldAgent', lambda **kw: None)
+    monkeypatch.setattr(field_main.asyncio, 'new_event_loop', started)
+    monkeypatch.setattr(sys, 'argv', ['ratonet-field', '--id', 'x', '--server', 'wss://vps.example/ws/field', '--video'])
+    with pytest.raises(SystemExit) as exit_info:
+        field_main.main()
+    assert (exit_info.value.code == 0) == ok
+
+
+async def test_camera_cut_survives_ws_reconnect(monkeypatch):
+    import time
+    from ratonet.field import main as field_main
+    monkeypatch.setattr(field_main.settings.field, 'camera_sources',
+                        [{'id': 'frente', 'device': '/dev/video0'}, {'id': 'lateral', 'device': '/dev/video2'}])
+    monkeypatch.setattr(field_main.settings.field, 'active_camera', '')
+    monkeypatch.setattr(SRTEncoder, 'start', AsyncMock())
+    monkeypatch.setattr(SRTEncoder, 'stop', AsyncMock())
+    agent = FieldAgent('s', 'wss://vps.example/ws/field', enable_video=True)
+    config = {'transport': 'srt', 'port': 9000, 'passphrase': 'p' * 32, 'latency_ms': 500}
+    await agent._start_video(config)
+    mixer = agent._encoder.mixer
+    mixer.frames['lateral'] = (mixer.black, time.monotonic())
+    mixer.select('lateral')
+    await agent._stop_video()  # queda do WebSocket (finally de _connect_and_run)
+    await agent._start_video(config)
+    assert agent._encoder.mixer.active == 'lateral'

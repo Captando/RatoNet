@@ -33,7 +33,7 @@ body:
     attributes:
       label: Version or commit
       description: Release tag, or the output of `git rev-parse --short HEAD`.
-      placeholder: v1.0.0
+      placeholder: v1.1.0
     validations:
       required: true
 

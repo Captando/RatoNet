@@ -16,11 +16,14 @@ from urllib.parse import urlsplit
 from anyio import CancelScope
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from ratonet import __version__
 from ratonet.common.logger import get_logger
 from ratonet.config import settings
 from ratonet.dashboard import db, ratelimit
@@ -101,7 +104,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="RatoNet Dashboard",
     description="Plataforma open-source para streaming IRL de alta estabilidade",
-    version="1.0.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -148,6 +151,13 @@ class _GZipForaDaApi(GZipMiddleware):
 
 
 app.add_middleware(_GZipForaDaApi, minimum_size=1024)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError) -> Response:
+    # O 422 padrão ecoa o corpo; um surrogate solto ("\ud800") não codifica em UTF-8 e virava 500.
+    body = json.dumps({"detail": jsonable_encoder(exc.errors())}, ensure_ascii=True)
+    return Response(body, status_code=422, media_type="application/json")
 
 
 # Rotas

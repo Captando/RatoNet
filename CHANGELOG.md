@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+Camera capture for DJI Osmo and multi-camera setups. Update the field agent and the server
+together: an older agent does not answer the cut command, and the request ends in 504.
+See the [release notes](.github/RELEASE_NOTES_v1.1.0.md).
+
+### Added
+
+- Multi-camera capture on the field agent. `FIELD_CAMERA_SOURCES` lists the cameras in
+  backup priority order: DJI Osmo over USB (UVC), DJI Mimo over RTMP, or any V4L2,
+  DirectShow or AVFoundation webcam. Each camera runs its own FFmpeg decoder in
+  parallel, and one program goes out over the negotiated SRT or SRTLA link. Cuts do not
+  restart the encoder and do not insert black frames. New settings:
+  `FIELD_ACTIVE_CAMERA`, `FIELD_VIDEO_FPS` and `FIELD_AUDIO_FORMAT`.
+- DJI compatibility matrix. A model is accepted only on the transports DJI documents
+  for it (webcam or Mimo livestream); other combinations fail at start.
+- Confirmed cut: `POST /api/me/camera` sends `select_camera` to the streamer's own field
+  session and waits up to 5 s for the new `camera_result` message. The cut succeeds only
+  if the camera delivered a frame in the last 2 s; otherwise the current camera stays on
+  air and the response says which one it is.
+- Automatic backup. If the camera on air drops or stops delivering frames for 2 s, the
+  first ready camera in the list takes over. A failed camera is reopened on its own and
+  waits in reserve until a manual cut brings it back.
+- `FIELD_AUDIO_DEVICE` accepts `silence` and `none`, and, with `FIELD_AUDIO_FORMAT`, a
+  master microphone over ALSA, PulseAudio, DirectShow or AVFoundation. Multi-camera
+  sends AAC silence by default.
+- `FIELD_VIDEO_DEVICE` accepts `/dev/v4l/by-id/...` and `dshow:NAME`. Like `/dev/videoN`,
+  they get silence when `FIELD_AUDIO_DEVICE` is empty. So does `avfoundation:N:none`.
+- An invalid video setting (`FIELD_CAMERA_SOURCES`, `FIELD_ACTIVE_CAMERA`,
+  `FIELD_AUDIO_FORMAT`, bitrate) stops `--video` at start, before it connects.
+
+### Changed
+
+- In single-camera capture, the encoder adds `-shortest` whenever audio comes from a
+  separate input (silence, a microphone or the test tone), so a camera that drops still
+  ends FFmpeg and the monitor restarts it. Multi-camera never stops sending video, so a
+  master microphone that drops leaves the program on air without audio.
+
+### Security
+
+- `POST /api/me/camera` uses the same authentication as the other `/api/me` routes:
+  `Authorization: Bearer`, the legacy `?api_key=`, and the same rate limit on failed
+  keys. It also requires the account to be confirmed by an admin, the rule that already
+  gates video on `/ws/field`; accounts approved only by `DB_AUTO_APPROVE` get 403.
+- A request body with a lone surrogate (`"\ud800"`) gets 422 instead of a 500 with a
+  traceback in the log.
+- Only the field session that received a `select_camera` command can confirm it. GPS
+  sessions, other streamers and dashboard clients cannot trigger or answer a cut. The
+  agent checks `camera_id` and `request_id` before acting.
+
 ## [1.0.0] - 2026-12-12
 
 First tagged release. Before it, `main` had no releases. The Changed, Security and
@@ -199,5 +249,6 @@ already run a deploy built from `main`. See the upgrade steps in the
 - `srt-tools` from the Docker image. FFmpeg provides the SRT listener.
 - Test dependencies from `requirements.txt`. They are in the `dev` extra.
 
-[Unreleased]: https://github.com/Captando/RatoNet/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Captando/RatoNet/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Captando/RatoNet/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Captando/RatoNet/releases/tag/v1.0.0
