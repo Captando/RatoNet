@@ -1,89 +1,143 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-overlay>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RatoNet Overlay - Mapa</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RatoNet · overlay de mapa</title>
+<meta name="description" content="Overlay de mapa ao vivo para o OBS: o pino-rato segue a live e gira com o rumo.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { background: transparent; overflow: hidden; }
-  #map {
-    width: 400px;
-    height: 300px;
-    border-radius: 12px;
-    border: 2px solid rgba(255, 102, 0, 0.6);
-    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-  }
-  .leaflet-control-zoom,
-  .leaflet-control-attribution { display: none !important; }
+  .mapa-caixa { position: relative; width: min(400px, 100vw); height: min(300px, 100vh); overflow: hidden;
+    border-radius: var(--raio-painel); border: 1px solid var(--placa-borda); background: var(--fundo); }
+  /* antes do primeiro GPS não há mapa: só a placa do aviso aparece no vídeo, sem caixa preta */
+  .mapa-caixa[data-vazio] { background: none; border-color: transparent; }
+  .mapa-caixa[data-vazio] #map { visibility: hidden; }
+  #map { position: absolute; inset: 0; }
+  /* a atribuição do OSM fica sempre visível, embaixo à direita, fora do canto arredondado */
+  .mapa-caixa .leaflet-control-attribution.leaflet-control { margin: 0 var(--e-16) var(--e-12) 0; border-radius: var(--e-8); }
+  .mapa-aviso { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: var(--z-painel);
+    width: max-content; max-width: calc(100% - var(--e-32)); display: flex; align-items: center; gap: var(--e-12);
+    padding: var(--e-16) var(--e-20); transition: opacity var(--dur-media) var(--ease-out); }
+  .mapa-aviso[data-escondido] { opacity: 0; }
+  .mapa-aviso svg { width: 32px; height: 32px; flex-shrink: 0; color: var(--cor-principal); }
+  .mapa-aviso h1 { font: 700 var(--texto-24)/var(--altura-titulo) var(--fonte-titulo); }
+  .mapa-aviso p { font-size: var(--texto-16); color: var(--cor-claro); }
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div class="mapa-caixa" id="caixa" data-vazio>
+  <div id="map" class="mapa" aria-label="Mapa da live"></div>
+  <div class="placa mapa-aviso" id="aviso">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+    <div><h1 id="aviso-titulo">Conectando…</h1><p id="aviso-texto" hidden></p></div>
+  </div>
+</div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="/static/vendor/leaflet-1.9.4/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
 <script>
 const params = new URLSearchParams(window.location.search);
 const STREAMER_ID = params.get('streamer_id') || '';
 const PULL_KEY = params.get('pull_key') || '';
-const API_BASE = window.location.origin;
+const DADOS = `/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`;
 const POLL_INTERVAL = 2000;
+const OSM = {
+  tile_url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+};
 
+const $aviso = document.getElementById('aviso');
+const $avisoTitulo = document.getElementById('aviso-titulo');
+const $avisoTexto = document.getElementById('aviso-texto');
+const cor = (nome) => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+
+// Sem posição inicial: nada de mostrar São Paulo antes do primeiro fix.
 const map = L.map('map', {
   zoomControl: false,
-  attributionControl: false,
   dragging: false,
   scrollWheelZoom: false,
-}).setView([-23.55, -46.63], 15);
+  doubleClickZoom: false,
+  keyboard: false,
+});
+map.attributionControl.setPrefix(false);
 
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-  maxZoom: 19,
-}).addTo(map);
-
-const marker = L.circleMarker([0, 0], {
-  radius: 8,
-  fillColor: '#ff6600',
-  color: '#fff',
-  weight: 2,
-  fillOpacity: 1,
-}).addTo(map);
-
-const trail = L.polyline([], {
-  color: '#ff6600',
-  weight: 3,
-  opacity: 0.6,
-}).addTo(map);
+// Tiles de GET /api/map (MAP_TILE_URL); se falhar, o OSM padrão.
+fetch('/api/map')
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null)
+  .then((c) => {
+    const t = c && /^https?:\/\//.test(c.tile_url || '') ? c : OSM;
+    L.tileLayer(t.tile_url, { maxZoom: 19, attribution: t.attribution || OSM.attribution }).addTo(map);
+  });
 
 const trailPoints = [];
 const MAX_TRAIL = 200;
+// contorno escuro por baixo para a linha aparecer sobre qualquer tile
+const trailBorda = L.polyline([], { color: cor('--cor-quase-preto'), weight: 7, opacity: 0.55, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+const trail = L.polyline([], { color: cor('--cor-principal'), weight: 3, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+let marker = null;
 
-async function poll() {
-  try {
-    const res = await fetch(
-      `${API_BASE}/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!data.is_live || !data.gps) return;
-
-    const { lat, lng } = data.gps;
-    if (lat === 0 && lng === 0) return;
-
-    const pos = [lat, lng];
-    marker.setLatLng(pos);
-    map.setView(pos, map.getZoom());
-
-    trailPoints.push(pos);
-    if (trailPoints.length > MAX_TRAIL) trailPoints.shift();
-    trail.setLatLngs(trailPoints);
-  } catch (e) { /* silencioso */ }
+function aviso(titulo, texto = '') {
+  $avisoTitulo.textContent = titulo;
+  $avisoTexto.textContent = texto;
+  $avisoTexto.hidden = !texto;
+  $aviso.removeAttribute('data-escondido');
 }
 
-setInterval(poll, POLL_INTERVAL);
-poll();
+function mostrar(data) {
+  if (!data.is_live || !data.gps) return aviso('Offline');
+  const { lat, lng, heading } = data.gps;
+  if (lat === 0 && lng === 0) return aviso('Aguardando GPS');
+
+  const pos = [lat, lng];
+  const giro = `rotate(${(Number(heading) || 0) - 90}deg)`;
+  if (!marker) {
+    marker = L.marker(pos, {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({
+        className: 'marcador-wrap', iconSize: [0, 0], iconAnchor: [0, 0],
+        html: `<div class="marcador sel"><svg class="marcador-pino" viewBox="0 0 32 32" style="transform:${giro}" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg></div>`,
+      }),
+    }).addTo(map);
+    map.setView(pos, 15);
+    document.getElementById('caixa').removeAttribute('data-vazio');
+  } else {
+    marker.setLatLng(pos);
+    const pino = marker.getElement()?.querySelector('.marcador-pino');
+    if (pino) pino.style.transform = giro;
+    map.setView(pos, map.getZoom(), { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches });
+  }
+
+  trailPoints.push(pos);
+  if (trailPoints.length > MAX_TRAIL) trailPoints.shift();
+  trail.setLatLngs(trailPoints);
+  trailBorda.setLatLngs(trailPoints);
+  $aviso.setAttribute('data-escondido', '');
+}
+
+let falhas = 0;
+async function poll() {
+  let espera = POLL_INTERVAL;
+  try {
+    const res = await fetch(DADOS, { cache: 'no-store' });
+    if ([401, 404, 422].includes(res.status)) { aviso('Link inválido', 'Copie o link do overlay de novo no painel.'); espera = 30000; }
+    else if (!res.ok) throw new Error(String(res.status));
+    else { falhas = 0; mostrar(await res.json()); }
+  } catch (e) {
+    if (++falhas >= 3) aviso('Sem conexão', 'O RatoNet não respondeu. Tentando de novo.');
+  }
+  setTimeout(poll, espera);
+}
+
+if (STREAMER_ID && PULL_KEY) poll(); else aviso('Link inválido', 'Copie o link do overlay de novo no painel.');
 </script>
 </body>
 </html>

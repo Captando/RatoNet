@@ -1,89 +1,74 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-overlay>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RatoNet Overlay - Localização</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RatoNet · overlay de localização</title>
+<meta name="description" content="Overlay com o nome do lugar onde a live está, para o OBS, sem mostrar coordenadas.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    background: transparent;
-    font-family: 'Inter', sans-serif;
-    color: #fff;
-  }
-  .container {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    background: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(10px);
-    border-radius: 24px;
-    padding: 10px 20px;
-    border: 1px solid rgba(255, 102, 0, 0.3);
-  }
-  .pin {
-    width: 20px;
-    height: 20px;
-    fill: #ff6600;
-    flex-shrink: 0;
-  }
-  .location-text {
-    font-size: 16px;
-    font-weight: 600;
-    max-width: 400px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .offline { color: rgba(255,255,255,0.4); }
+  .local { display: inline-flex; align-items: center; gap: var(--e-12); max-width: 600px;
+    padding: var(--e-16) var(--e-24) var(--e-16) var(--e-20); }
+  .local-simbolo { width: 32px; height: 32px; flex-shrink: 0; color: var(--cor-principal); }
+  /* nome comprido quebra em 2 linhas em vez de cortar a cidade, que vem no fim */
+  .local-texto { font: 700 var(--texto-24)/var(--altura-titulo) var(--fonte-titulo); overflow-wrap: anywhere; text-wrap: balance;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    transition: opacity var(--dur-media) var(--ease-out); }
+  .local-texto.offline { opacity: .6; }
+  .local-texto.aviso { font: 400 var(--texto-18)/var(--altura-texto) var(--fonte-texto); color: var(--cor-claro); }
 </style>
 </head>
 <body>
-<div class="container">
-  <svg class="pin" viewBox="0 0 24 24">
-    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
-  </svg>
-  <span id="location" class="location-text">Carregando...</span>
-</div>
+<p class="placa local">
+  <svg class="local-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+  <span id="location" class="local-texto offline">Carregando...</span>
+</p>
 
 <script>
 const params = new URLSearchParams(window.location.search);
 const STREAMER_ID = params.get('streamer_id') || '';
 const PULL_KEY = params.get('pull_key') || '';
-const API_BASE = window.location.origin;
+const DADOS = `/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`;
 const POLL_INTERVAL = 5000;
 
 const $location = document.getElementById('location');
 
-async function poll() {
-  try {
-    const res = await fetch(
-      `${API_BASE}/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-
-    if (!data.is_live) {
-      $location.textContent = 'Offline';
-      $location.classList.add('offline');
-      return;
-    }
-
-    $location.classList.remove('offline');
-    if (data.location_name) {
-      $location.textContent = data.location_name;
-    } else if (data.gps && (data.gps.lat !== 0 || data.gps.lng !== 0)) {
-      // Sem nome do geocoder, nada de coordenadas: a live mostraria a posição exata.
-      $location.textContent = 'Localizando...';
-    } else {
-      $location.textContent = 'Aguardando GPS...';
-    }
-  } catch (e) { /* silencioso */ }
+function texto(t, classe = '') {
+  $location.textContent = t;
+  $location.className = `local-texto ${classe}`;
 }
 
-setInterval(poll, POLL_INTERVAL);
-poll();
+function mostrar(data) {
+  if (!data.is_live) return texto('Offline', 'offline');
+  if (data.location_name) texto(data.location_name);
+  // Sem nome do geocoder, nada de coordenadas: a live mostraria a posição exata.
+  else if (data.gps && (data.gps.lat !== 0 || data.gps.lng !== 0)) texto('Localizando...', 'offline');
+  else texto('Aguardando GPS...', 'offline');
+}
+
+let falhas = 0;
+async function poll() {
+  let espera = POLL_INTERVAL;
+  try {
+    const res = await fetch(DADOS, { cache: 'no-store' });
+    if ([401, 404, 422].includes(res.status)) { texto('Link do overlay inválido. Copie de novo no painel.', 'aviso'); espera = 30000; }
+    else if (!res.ok) throw new Error(String(res.status));
+    else { falhas = 0; mostrar(await res.json()); }
+  } catch (e) {
+    if (++falhas >= 3) texto('Sem conexão com o RatoNet', 'aviso');
+  }
+  setTimeout(poll, espera);
+}
+
+if (STREAMER_ID && PULL_KEY) poll(); else texto('Link do overlay inválido. Copie de novo no painel.', 'aviso');
 </script>
 </body>
 </html>

@@ -2,198 +2,99 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="theme-color" content="#ff6600">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Compartilhar posição · RatoNet GPS</title>
+<meta name="description" content="Liga e desliga o envio da sua posição ao RatoNet e mostra GPS, conexão e fila do aparelho.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>RatoNet GPS - Tracking</title>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RatoNet GPS">
 <link rel="manifest" href="/static/pwa/manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-next-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-mono-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    font-family: 'Inter', -apple-system, sans-serif;
-    background: #0f0f0f;
-    color: #fff;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
-  }
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .status-dot {
-    width: 10px; height: 10px;
-    border-radius: 50%;
-    background: #888;
-  }
-  .status-dot.tracking { background: #22c55e; animation: pulse 2s infinite; }
-  .status-dot.error { background: #ef4444; }
-  .status-dot.connecting { background: #eab308; animation: pulse 1s infinite; }
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-  }
-  .header-name {
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .btn-logout {
-    background: none;
-    border: 1px solid rgba(255,255,255,0.15);
-    color: rgba(255,255,255,0.6);
-    padding: 6px 12px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-family: inherit;
-    cursor: pointer;
-  }
-  .main {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 24px;
-    padding: 24px;
-  }
-  .speed-display {
-    text-align: center;
-  }
-  .speed-value {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 96px;
-    font-weight: 700;
-    color: #ff6600;
-    line-height: 1;
-  }
-  .speed-unit {
-    font-size: 20px;
-    color: rgba(255,255,255,0.4);
-    margin-top: 4px;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    width: 100%;
-    max-width: 360px;
-  }
-  .card {
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 12px;
-    padding: 14px;
-  }
-  .card-label {
-    font-size: 11px;
-    color: rgba(255,255,255,0.4);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 4px;
-  }
-  .card-value {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 20px;
-    font-weight: 700;
-  }
-  .card-sub {
-    font-size: 11px;
-    color: rgba(255,255,255,0.3);
-    margin-top: 2px;
-  }
-  .status-bar {
-    padding: 12px 20px;
-    border-top: 1px solid rgba(255,255,255,0.08);
-    font-size: 12px;
-    color: rgba(255,255,255,0.4);
-    display: flex;
-    justify-content: space-between;
-  }
-  .toggle-section {
-    width: 100%;
-    max-width: 360px;
-  }
-  .toggle-btn {
-    width: 100%;
-    padding: 16px;
-    border-radius: 14px;
-    border: none;
-    font-size: 18px;
-    font-weight: 700;
-    font-family: inherit;
-    cursor: pointer;
-    transition: all 0.2s;
-  }
-  .toggle-btn.start {
-    background: #ff6600;
-    color: #fff;
-  }
-  .toggle-btn.stop {
-    background: rgba(239, 68, 68, 0.15);
-    color: #ef4444;
-    border: 1px solid rgba(239, 68, 68, 0.3);
-  }
-  .toggle-btn:active { transform: scale(0.98); }
+  body { display: flex; flex-direction: column; }
+  .tela { flex: 1; width: 100%; max-width: 480px; margin-inline: auto; display: flex; flex-direction: column; gap: var(--e-16);
+    padding: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-16)) max(var(--e-16), env(safe-area-inset-right, 0px))
+             0 max(var(--e-16), env(safe-area-inset-left, 0px)); }
+  .painel { padding: var(--e-20); display: grid; gap: var(--e-16); }
+  .painel-cabeca { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--e-12); align-items: center; }
+  .painel-cabeca > div { display: grid; gap: var(--e-8); justify-items: start; min-width: 0; }
+  .painel-cabeca h1 { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .status-texto { font-size: var(--texto-18); font-weight: 700; line-height: 1.35; text-wrap: pretty; }
+  .velocidade { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--e-12) var(--e-16); flex-wrap: wrap; }
+  .leitura-lado { display: grid; gap: var(--e-8); }
+  .precisao { justify-items: end; text-align: right; margin-left: auto; }
+  .rumo { color: var(--texto-2); }
+  .painel .dados { border-top: 1px solid var(--linha); }
+  .aviso { display: flex; gap: var(--e-12); align-items: flex-start; padding: var(--e-12) var(--e-16);
+    border: 1px solid var(--linha); border-radius: var(--raio-linha); color: var(--texto-2); text-wrap: pretty; }
+  .aviso .ico { color: var(--cor-principal); margin-top: 2px; }
+  .aviso a { white-space: nowrap; padding-block: var(--e-12); }  /* alvo de 44 px sem mudar a linha */
 </style>
 </head>
 <body>
-
-<div class="header">
-  <div class="header-left">
-    <div id="statusDot" class="status-dot"></div>
-    <span id="headerName" class="header-name">RatoNet GPS</span>
+<header class="topo">
+  <div class="topo-esq">
+    <span class="marca"><svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></span>
+    <span class="topo-divisor" aria-hidden="true"></span>
+    <span class="texto-2">GPS</span>
   </div>
-  <button class="btn-logout" id="btnLogout">Sair</button>
-</div>
-
-<div class="main">
-  <div class="speed-display">
-    <div id="speed" class="speed-value">0</div>
-    <div class="speed-unit">km/h</div>
+  <div class="topo-dir">
+    <button type="button" class="botao botao-terciario" id="btnLogout"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-sair"/></svg>Sair</button>
   </div>
+</header>
 
-  <div class="grid">
-    <div class="card">
-      <div class="card-label">Altitude</div>
-      <div id="altitude" class="card-value">--</div>
-      <div class="card-sub">metros</div>
+<main class="tela">
+  <section class="vidro painel" aria-labelledby="headerName">
+    <div class="painel-cabeca">
+      <span class="avatar grande" id="avatar" aria-hidden="true"></span>
+      <div>
+        <h1 class="h2" id="headerName" translate="no">RatoNet GPS</h1>
+        <span class="selo" id="statusBadge">Parado</span>
+      </div>
     </div>
-    <div class="card">
-      <div class="card-label">Heading</div>
-      <div id="heading" class="card-value">--</div>
-      <div class="card-sub" id="headingDir"></div>
+    <p class="status-texto" id="statusText" role="status">Sua posição não está sendo enviada.</p>
+
+    <div class="bloco velocidade" id="leitura" hidden>
+      <div class="leitura-lado">
+        <div class="numero-grande"><span class="num" id="speed">0</span><span class="unidade">km/h</span></div>
+        <p class="rumo"><span id="rumoDir"><b class="num" id="headingDir"></b> <span class="num" id="heading"></span> · </span>alt. <b class="num" id="altitude">–</b> m</p>
+      </div>
+      <div class="leitura-lado precisao">
+        <div class="numero-grande medio"><span class="num" id="accuracy"></span><span class="unidade">m</span></div>
+        <p class="rumo">Precisão <b id="accuracyWord"></b></p>
+      </div>
     </div>
-    <div class="card">
-      <div class="card-label">Latitude</div>
-      <div id="lat" class="card-value" style="font-size:14px">--</div>
-    </div>
-    <div class="card">
-      <div class="card-label">Longitude</div>
-      <div id="lng" class="card-value" style="font-size:14px">--</div>
-    </div>
+
+    <dl class="dados">
+      <div id="coordsRow" hidden><dt>Coordenadas</dt><dd class="num" id="coords"></dd></div>
+      <div><dt>Última posição enviada</dt><dd id="lastSent">Nenhuma ainda</dd></div>
+      <div><dt>Fila no aparelho</dt><dd id="queueCount">Vazia</dd></div>
+      <div><dt>Posições enviadas</dt><dd class="num" id="pointCount">0</dd></div>
+    </dl>
+  </section>
+
+  <p class="aviso"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-escudo"/></svg>
+    <span><span id="privacyText"></span> <a href="/panel/">Mudar no painel</a></span></p>
+
+  <div class="acao-fixa">
+    <p class="campo-erro" id="wakeWarn" hidden><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-alerta"/></svg>A tela pode apagar e parar o GPS. Deixe o app aberto e a tela ligada.</p>
+    <button type="button" id="toggleBtn" class="botao botao-primario botao-largo botao-gigante"><svg class="ico" aria-hidden="true"><use id="toggleIcon" href="/static/icons/icons.svg#i-play"/></svg><span id="toggleLabel">Compartilhar posição</span></button>
   </div>
+</main>
 
-  <div class="toggle-section">
-    <button id="toggleBtn" class="toggle-btn start">Iniciar Tracking</button>
-  </div>
-</div>
-
-<div class="status-bar">
-  <span id="statusText">Parado</span>
-  <span id="pointCount">0 pontos enviados</span>
-</div>
-
+<script src="/static/js/dom.js"></script>
+<script src="/static/js/ui.js"></script>
 <script src="/pwa/queue.js"></script>
 <script>
 const creds = JSON.parse(localStorage.getItem('ratonet_creds') || 'null');
@@ -205,17 +106,27 @@ const $speed = document.getElementById('speed');
 const $altitude = document.getElementById('altitude');
 const $heading = document.getElementById('heading');
 const $headingDir = document.getElementById('headingDir');
-const $lat = document.getElementById('lat');
-const $lng = document.getElementById('lng');
-const $statusDot = document.getElementById('statusDot');
+const $coords = document.getElementById('coords');
+const $accuracy = document.getElementById('accuracy');
+const $accuracyWord = document.getElementById('accuracyWord');
+const $statusBadge = document.getElementById('statusBadge');
 const $statusText = document.getElementById('statusText');
 const $pointCount = document.getElementById('pointCount');
+const $lastSent = document.getElementById('lastSent');
+const $queueCount = document.getElementById('queueCount');
 const $toggleBtn = document.getElementById('toggleBtn');
+const $toggleIcon = document.getElementById('toggleIcon');
+const $toggleLabel = document.getElementById('toggleLabel');
 const $headerName = document.getElementById('headerName');
-
-if (creds) $headerName.textContent = creds.name || 'RatoNet GPS';
+const $avatar = document.getElementById('avatar');
+const $privacyText = document.getElementById('privacyText');
+const $wakeWarn = document.getElementById('wakeWarn');
+const $leitura = document.getElementById('leitura');
+const $coordsRow = document.getElementById('coordsRow');
+const $rumoDir = document.getElementById('rumoDir');
 
 const DIRS = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
+const fmt = new Intl.NumberFormat('pt-BR', { useGrouping: false });
 let watchId = null;
 let ws = null;
 let pointsSent = 0;
@@ -224,6 +135,83 @@ let wakeLock = null;
 const gpsQueue = creds ? new GPSQueue(`${creds.serverUrl}/${creds.streamerId}`) : null;
 let flushing = false;
 let reconnectTimer = null;
+let estado = 'parado';
+let lastSentAt = 0;
+
+// --- Estado na tela (sempre com palavra, nunca só cor) ---
+const ESTADOS = {
+  parado: ['selo', 'Parado'],
+  conectando: ['selo selo-instavel', 'Conectando'],
+  vivo: ['selo selo-vivo', 'Ao vivo'],
+  reconectando: ['selo selo-instavel', 'Reconectando'],
+  offline: ['selo selo-instavel', 'Sem internet'],
+  semgps: ['selo selo-critico', 'Sem GPS'],
+  encerrado: ['selo selo-critico', 'Encerrado'],
+};
+const PARADO = 'Sua posição não está sendo enviada.';
+const VIVO = 'Conectado. Sua posição vai ao vivo.';
+
+function setStatus(kind, text) {
+  estado = kind;
+  [$statusBadge.className, $statusBadge.textContent] = ESTADOS[kind];
+  $statusText.textContent = text;
+}
+
+function renderButton() {
+  $toggleBtn.classList.toggle('botao-primario', !tracking);
+  $toggleBtn.classList.toggle('botao-secundario', tracking);
+  $toggleLabel.textContent = tracking ? 'Parar de compartilhar' : 'Compartilhar posição';
+  $toggleIcon.setAttribute('href', `/static/icons/icons.svg#${tracking ? 'i-x' : 'i-play'}`);
+}
+
+function renderProfile() {
+  const name = creds.name || 'RatoNet GPS';
+  $headerName.textContent = name;
+  $avatar.textContent = RatoUI.iniciais(name);
+  if (creds.color) {
+    const cor = RatoNetUI.color(creds.color);
+    $avatar.style.setProperty('--cor', cor);
+    $avatar.style.setProperty('--cor-texto', RatoUI.corDoTexto(cor));
+  }
+  // public_location: o painel pode esconder a posição do mapa público; os overlays (pull key) continuam recebendo.
+  $privacyText.textContent = creds.publicLocation === false
+    ? 'Enquanto você compartilha, aparece ao vivo no mapa público, mas sem a posição (você a escondeu). Seus overlays continuam recebendo a posição.'
+    : 'Enquanto você compartilha, sua posição aparece no mapa público do RatoNet.';
+}
+
+// Nome, aprovação e public_location podem ter mudado no painel desde o login.
+async function loadProfile() {
+  try {
+    const res = await fetch(`${creds.serverUrl}/api/me`, { headers: { Authorization: `Bearer ${creds.apiKey}` } });
+    if (res.status === 401) {
+      if (!tracking) setStatus('encerrado', 'A key salva não vale mais. Toque em Sair e entre de novo com a key atual do painel.');
+      return;
+    }
+    if (!res.ok) return;
+    const profile = await res.json();
+    if (profile.id !== creds.streamerId) return;
+    Object.assign(creds, { name: profile.name, color: profile.color, publicLocation: profile.public_location !== false });
+    localStorage.setItem('ratonet_creds', JSON.stringify(creds));
+    renderProfile();
+    if (!profile.approved && !tracking) setStatus('encerrado', 'Seu cadastro espera a aprovação do administrador.');
+  } catch { /* offline: fica com o que foi salvo no login */ }
+}
+
+async function showQueue() {
+  if (!gpsQueue) return;
+  try {
+    const n = (await gpsQueue.list()).length;
+    $queueCount.textContent = n ? `${fmt.format(n)} ${n === 1 ? 'posição' : 'posições'} esperando` : 'Vazia';
+  } catch {
+    $queueCount.textContent = 'Indisponível';
+  }
+}
+
+function showLastSent() {
+  if (!lastSentAt) return;
+  const s = Math.max(0, Math.round((Date.now() - lastSentAt) / 1000));
+  $lastSent.textContent = s < 2 ? 'Agora' : s < 60 ? `Há ${s} s` : `Há ${fmt.format(Math.floor(s / 60))} min`;
+}
 
 // --- GPS Queue (offline support) ---
 async function sendGPS(data) {
@@ -231,7 +219,7 @@ async function sendGPS(data) {
     await gpsQueue.add(data);
     await flushQueue();
   } catch {
-    $statusText.textContent = 'Erro ao salvar GPS no dispositivo';
+    setStatus('semgps', 'Não deu para guardar a posição neste celular. Saia da aba anônima ou libere espaço.');
   }
 }
 
@@ -251,15 +239,27 @@ async function flushQueue() {
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey}` },
             body: JSON.stringify(point.data), signal: controller.signal }
         );
-        if (!res.ok) break;
+        if (!res.ok) throw new Error(String(res.status));
         const result = await res.json();
         await gpsQueue.remove(point.id);
-        if (result.accepted) pointsSent++;
-        $pointCount.textContent = `${pointsSent} pontos ao vivo enviados`;
+        if (result.accepted) {
+          pointsSent++;
+          lastSentAt = Date.now();
+        }
+        // accepted:false é ponto velho descartado; o servidor respondeu, então o envio voltou.
+        if (estado === 'reconectando' && ws && ws.readyState === WebSocket.OPEN) setStatus('vivo', VIVO);
+        $pointCount.textContent = fmt.format(pointsSent);
+        showLastSent();
       } finally { clearTimeout(timer); }
     }
-  } catch { /* Pending records remain in IndexedDB until acknowledged. */ }
-  finally { flushing = false; }
+  } catch {
+    // Pending records remain in IndexedDB until acknowledged. WebSocket aberto não prova que a posição chegou.
+    if (tracking && estado === 'vivo') setStatus('reconectando', 'O servidor não confirmou as últimas posições. Elas ficam guardadas neste celular e vão quando ele responder.');
+  }
+  finally {
+    flushing = false;
+    showQueue();
+  }
 }
 
 // --- WebSocket ---
@@ -274,8 +274,7 @@ function connectWS() {
     ws.onopen = () => {
       // A key vai na primeira mensagem, não na URL (que acaba em logs).
       ws.send(JSON.stringify({ type: 'auth', key: creds.apiKey }));
-      $statusDot.className = 'status-dot tracking';
-      $statusText.textContent = 'Conectado + Rastreando';
+      setStatus('vivo', VIVO);
       flushQueue();
     };
     ws.onclose = (event) => {
@@ -283,17 +282,18 @@ function connectWS() {
       if (!tracking) return;
       if ([4001, 4003, 1008].includes(event.code)) {
         stopTracking();
-        $statusText.textContent = event.reason || 'Sessão encerrada';
+        const reason = (event.reason || 'Sessão encerrada').replace(/\.?$/, '.');
+        setStatus('encerrado', event.code === 4001
+          ? `${reason} Toque em Sair e entre de novo com a key atual do painel.` : reason);
         return;
       }
-      $statusDot.className = 'status-dot connecting';
       // 4000: outra conexão com a mesma key assumiu; parar de vez entregaria o rastreio a ela.
-      $statusText.textContent = event.code === 4000
-        ? 'Sessão assumida por outra conexão; tentando de novo em 30 s. Se não foi você, rotacione a key'
-        : 'Reconectando...';
+      setStatus('reconectando', event.code === 4000
+        ? 'Outro aparelho entrou com a sua key. Tentando de novo em 30 s. Se não foi você, gere uma key nova no painel.'
+        : 'Sem conexão com o servidor. Tentando de novo…');
       reconnectTimer = setTimeout(connectWS, event.code === 4000 ? 30000 : 3000);
     };
-    ws.onerror = () => ws.close();
+    ws.onerror = (event) => event.target.close();  // stopTracking já pode ter zerado ws
   } catch (e) {
     if (tracking) reconnectTimer = setTimeout(connectWS, 3000);
   }
@@ -305,13 +305,21 @@ function onPosition(pos) {
   const speedKmh = speed ? speed * 3.6 : 0;
   const alt = altitude || 0;
   const hdg = heading || 0;
+  const hasHeading = Number.isFinite(heading);  // parado, o GPS não dá direção
 
-  $speed.textContent = Math.round(speedKmh);
-  $altitude.textContent = Math.round(alt);
+  $leitura.hidden = $coordsRow.hidden = false;
+  $speed.textContent = fmt.format(Math.round(speedKmh));
+  $altitude.textContent = altitude == null ? '–' : fmt.format(Math.round(alt));
+  $rumoDir.hidden = !hasHeading;
   $heading.textContent = `${Math.round(hdg)}°`;
   $headingDir.textContent = DIRS[Math.round(hdg / 45) % 8];
-  $lat.textContent = latitude.toFixed(6);
-  $lng.textContent = longitude.toFixed(6);
+  $coords.textContent = RatoUI.coordenadas(latitude, longitude);
+  $accuracy.textContent = `±${fmt.format(Math.round(accuracy))}`;
+  $accuracyWord.textContent = accuracy <= 20 ? 'boa' : accuracy <= 50 ? 'média' : 'fraca';
+  if (estado === 'semgps') {
+    if (ws && ws.readyState === WebSocket.OPEN) setStatus('vivo', VIVO);
+    else setStatus('conectando', 'GPS de volta. Conectando ao servidor…');
+  }
 
   sendGPS({
     recorded_at: new Date(pos.timestamp).toISOString(),
@@ -324,9 +332,17 @@ function onPosition(pos) {
   });
 }
 
+const GPS_ERRORS = {
+  2: 'Sem sinal de GPS. Vá para um lugar aberto; o app continua tentando.',
+  3: 'O GPS demorou para responder. O app continua tentando.',
+};
 function onPositionError(err) {
-  $statusText.textContent = `Erro GPS: ${err.message}`;
-  $statusDot.className = 'status-dot error';
+  if (err.code === 1) {  // sem permissão o watch não volta sozinho: para e deixa o botão pronto para tentar de novo
+    stopTracking();
+    setStatus('semgps', 'Sem permissão de localização. Libere a localização deste site nas configurações do navegador e toque em Compartilhar posição.');
+    return;
+  }
+  setStatus('semgps', GPS_ERRORS[err.code] || `Erro no GPS: ${err.message}`);
 }
 
 // --- Wake Lock ---
@@ -335,24 +351,25 @@ async function requestWakeLock() {
     if ('wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => {
+        wakeLock = null;
         if (tracking) requestWakeLock(); // re-acquire
       });
     }
   } catch (e) { /* não suportado ou negado */ }
+  $wakeWarn.hidden = !tracking || !!wakeLock;
 }
 
 // --- Toggle tracking ---
 function startTracking() {
   if (!window.isSecureContext || !navigator.geolocation) {
-    $statusText.textContent = 'GPS exige HTTPS. Abra o endereço seguro do servidor.';
-    $statusDot.className = 'status-dot error';
+    setStatus('semgps', window.isSecureContext
+      ? 'Este navegador não tem GPS. Abra no Chrome ou no Safari do celular.'
+      : 'GPS exige HTTPS. Abra o endereço seguro do servidor.');
     return;
   }
   tracking = true;
-  $toggleBtn.textContent = 'Parar Tracking';
-  $toggleBtn.className = 'toggle-btn stop';
-  $statusDot.className = 'status-dot connecting';
-  $statusText.textContent = 'Iniciando...';
+  renderButton();
+  setStatus('conectando', 'Procurando o GPS e conectando ao servidor…');
 
   watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, {
     enableHighAccuracy: true,
@@ -368,10 +385,9 @@ function startTracking() {
 function stopTracking() {
   tracking = false;
   clearTimeout(reconnectTimer);
-  $toggleBtn.textContent = 'Iniciar Tracking';
-  $toggleBtn.className = 'toggle-btn start';
-  $statusDot.className = 'status-dot';
-  $statusText.textContent = 'Parado';
+  renderButton();
+  setStatus('parado', PARADO);
+  $wakeWarn.hidden = true;
 
   if (watchId !== null) {
     navigator.geolocation.clearWatch(watchId);
@@ -399,8 +415,18 @@ document.getElementById('btnLogout').addEventListener('click', async () => {
   window.location.href = '/pwa/';
 });
 
-window.addEventListener('online', flushQueue);
+window.addEventListener('online', () => {
+  if (tracking && estado === 'offline') {
+    if (ws && ws.readyState === WebSocket.OPEN) setStatus('vivo', VIVO);
+    else setStatus('reconectando', 'Internet de volta. Conectando ao servidor…');
+  }
+  flushQueue();
+});
+window.addEventListener('offline', () => {
+  if (tracking) setStatus('offline', 'Sem internet. As posições do último minuto ficam guardadas e vão quando o sinal voltar.');
+});
 setInterval(flushQueue, 5000);
+setInterval(showLastSent, 1000);
 
 // Re-acquire wake lock quando volta ao foco
 document.addEventListener('visibilitychange', () => {
@@ -409,6 +435,12 @@ document.addEventListener('visibilitychange', () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) connectWS();
   }
 });
+
+if (creds) {
+  renderProfile();
+  loadProfile();
+  showQueue();
+}
 </script>
 </body>
 </html>

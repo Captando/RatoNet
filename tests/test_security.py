@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect
 
 from ratonet.config import settings
@@ -431,6 +432,28 @@ def test_security_headers(client):
     s = register(client)
     assert client.get('/api/me/config', headers=bearer(s['api_key'])).headers['Cache-Control'] == 'no-store'
     assert client.get('/api/admin/streamers', headers=bearer(ADMIN_TOKEN)).headers['Cache-Control'] == 'no-store'
+    assert client.get('/static/css/base.css').headers['Cache-Control'] == 'no-cache'
+
+
+def test_static_is_compressed_but_api_is_not(client):
+    gz = {'Accept-Encoding': 'gzip'}
+    assert client.get('/static/vendor/leaflet-1.9.4/leaflet.js', headers=gz).headers['Content-Encoding'] == 'gzip'
+    assert client.get('/', headers=gz).headers['Content-Encoding'] == 'gzip'
+    for i in range(5):
+        register(client, f's{i}@example.com')
+    lista = client.get('/api/admin/streamers', headers={**gz, **bearer(ADMIN_TOKEN)})
+    assert len(lista.content) > 1024 and 'Content-Encoding' not in lista.headers  # /api inteiro fica de fora
+
+
+async def test_index_share_tags_are_absolute(client):
+    page = client.get('https://ratonet.example/').text
+    assert 'content="https://ratonet.example/static/brand/og-image.png"' in page
+    assert '<meta property="og:url" content="https://ratonet.example/">' in page
+    assert '<link rel="canonical" href="https://ratonet.example/">' in page
+    # Host vem do cliente; versões antigas do Starlette o repassam cru para base_url.
+    hostile = Request({'type': 'http', 'scheme': 'http', 'server': ('x', 80), 'path': '/', 'root_path': '',
+                       'query_string': b'', 'headers': [(b'host', b'a"><x>')]})
+    assert '"><x>' not in (await dashboard_main.serve_index(hostile)).body.decode()
 
 
 def test_dashboard_connection_cap(client, monkeypatch):

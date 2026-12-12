@@ -1,5 +1,7 @@
 # RatoNet
 
+[English](README.en.md) · Português · [Changelog](CHANGELOG.md) · [Segurança](SECURITY.md)
+
 Plataforma open-source para **streaming IRL** (In Real Life) com foco em estabilidade de conexão, monitoramento em tempo real e operação resiliente em campo.
 
 Projetada para streamers que transmitem de ambientes externos — estradas, expedições, regiões remotas — onde a conectividade é instável e múltiplos links de rede são essenciais.
@@ -68,9 +70,9 @@ O sistema tem três responsabilidades. Na VPS, um único processo FastAPI gerenc
 - Uma entrada H.264/AAC alimenta múltiplos destinos RTMP via tee/fifo, com recuperação independente dos destinos
 
 ### Dashboard Web
-- Mapa full-screen com Leaflet (camada dark CartoDB)
-- Marcadores com avatar e trilha de deslocamento
-- Sidebar com streamers ao vivo e métricas
+- Mapa em tela cheia com Leaflet local e tiles do OpenStreetMap escurecidos (provedor trocável por `DASHBOARD_MAP_TILE_URL`)
+- Marcadores que giram com o rumo, etiqueta com nome e velocidade, e trilha de deslocamento
+- Lista de streamers ao vivo e telemetria do selecionado (folha deslizante no celular)
 - Atualização em tempo real via WebSocket
 - API REST completa para integração
 
@@ -85,17 +87,15 @@ Cada overlay é um HTML autocontido, adicionado no OBS como Browser Source.
 
 ### Painel do Streamer (`/panel/`)
 - Login com API key — responsivo (mobile + desktop)
-- **Dashboard** — Status ao vivo, GPS, health score
-- **Perfil** — Editar nome, avatar, cor, redes sociais
-- **Stream Keys** — Gerenciar destinos RTMP (Twitch, YouTube, Kick)
-- **Overlays** — URLs copiáveis para OBS + config do field agent
-- **LivePix** — Configurar token para alertas de doação
+- **Início** — Status ao vivo, velocidade, saúde do vídeo, API key e `.env` do field agent
+- **Perfil** — Nome, foto, cor, redes sociais, privacidade e exclusão da conta
+- **Destinos** — Destinos RTMP (Twitch, YouTube, Kick ou outro servidor)
+- **Overlays** — URLs copiáveis para o OBS, nova pull key e token LivePix
 
 ### Painel Admin (`/admin/`)
 - Login com ADMIN_TOKEN
-- **Dashboard** — Contadores do sistema (registrados, aprovados, online)
-- **Streamers** — Tabela com aprovação, crown, remoção, filtros
-- **Monitor** — Telemetria em tempo real via WebSocket (GPS, health, hardware, rede)
+- **Streamers** — Contadores, filtros (Todos, Pendentes, Ao vivo, Sem vídeo) e ações: aprovar, coroar, rotacionar key, remover
+- **Ao vivo** — Quem está conectado agora, com saúde do vídeo, posição e aparelho
 
 ### PWA GPS Tracker
 - App web instalável para celular do streamer
@@ -204,8 +204,8 @@ Recomendamos a [**Hostinger VPS**](https://hostinger.com.br?REFERRALCODE=BY1GDEV
 ### Setup Rápido na VPS
 
 ```bash
-# 1. Na VPS (Ubuntu/Debian)
-sudo apt update && sudo apt install -y docker.io docker-compose-plugin git
+# 1. Na VPS (Ubuntu 24.04; em outro sistema, instale o Docker Engine com o plugin Compose pelo guia da Docker)
+sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
 
 # 2. Clone o projeto
 git clone https://github.com/Captando/RatoNet.git
@@ -268,6 +268,7 @@ git clone https://github.com/Captando/RatoNet.git
 cd RatoNet
 python3 -m venv venv
 source venv/bin/activate
+pip install --upgrade pip   # instalação editável pede pip 21.3+
 pip install -e ".[dev]"
 ```
 
@@ -286,6 +287,9 @@ Variáveis principais:
 DASHBOARD_HOST=0.0.0.0
 DASHBOARD_PORT=8000
 DASHBOARD_STATIC_DIR=.
+# Tiles do mapa público (padrão: OpenStreetMap) e a atribuição que o provedor exige
+# DASHBOARD_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+# DASHBOARD_MAP_ATTRIBUTION=&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
 
 # Banco de Dados
 DB_PATH=ratonet.db
@@ -332,14 +336,14 @@ cp .env.example .env
 docker compose up -d
 ```
 
-**Dashboard (desenvolvimento):**
+**Servidor (dashboard, API, entradas SRT, relay e OBS num processo só):**
 ```bash
 source venv/bin/activate
 python -m ratonet.dashboard.main
 # Acesse http://localhost:8000
 ```
 
-**VPS Server completo (SRT + relay + OBS + dashboard):**
+`python -m ratonet.server.main` é um atalho para o mesmo processo:
 ```bash
 python -m ratonet.server.main
 ```
@@ -395,6 +399,7 @@ git clone https://github.com/Captando/RatoNet.git
 cd RatoNet
 python3 -m venv venv
 source venv/bin/activate
+pip install --upgrade pip
 pip install -e .
 ```
 
@@ -427,9 +432,8 @@ curl -X POST https://SEU-DOMINIO/api/register \
 ### 4. Configurar stream keys (no painel web)
 
 Acesse `https://SEU-DOMINIO/panel/`, faça login com sua API key e configure:
-- **Stream Keys** — Adicione seus destinos RTMP (Twitch, YouTube, Kick)
-- **LivePix** — Configure o token para alertas de doação (opcional)
-- **Overlays** — Copie as URLs dos overlays para o OBS
+- **Destinos** — Adicione seus destinos RTMP (Twitch, YouTube, Kick)
+- **Overlays** — Copie as URLs dos overlays para o OBS e, se quiser, salve o token LivePix para alertas de doação
 
 ### 5. Iniciar o Field Agent
 
@@ -594,6 +598,7 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | PUT | `/api/me/destinations` | api_key | Configura até 5 destinos RTMP (Twitch, YouTube, etc.) |
 | GET | `/api/me/livepix` | api_key | Token LivePix configurado |
 | PUT | `/api/me/livepix` | api_key | Salvar token LivePix |
+| GET | `/api/map` | — | URL dos tiles e atribuição do mapa público |
 | GET | `/api/streamers` | — | Lista streamers ao vivo |
 | GET | `/api/streamers/{id}` | — | Dados de um streamer |
 | GET | `/api/overlay/data/{id}` | pull_key | Dados para overlays OBS |
@@ -638,7 +643,7 @@ https://SEU-DOMINIO/static/overlays/health.html?streamer_id=UUID&pull_key=pk_XXX
 https://SEU-DOMINIO/static/overlays/livepix.html?streamer_id=UUID&pull_key=pk_XXX
 ```
 
-> **LivePix:** Configure o token no painel do streamer (`/panel/` → aba LivePix). O overlay conecta direto ao WebSocket da LivePix e exibe alertas de doação animados. Para testar, adicione `&test=1` na URL.
+> **LivePix:** Configure o token no painel do streamer (`/panel/` → aba Overlays, seção LivePix). O overlay conecta direto ao WebSocket da LivePix e exibe alertas de doação animados. Para testar, adicione `&test=1` na URL.
 
 Tamanhos recomendados:
 - **Mapa**: 400x300
@@ -653,8 +658,8 @@ Tamanhos recomendados:
 
 Acesse `/pwa/` no celular do streamer:
 
-1. Faça login com Streamer ID e API Key
-2. Toque "Iniciar Tracking"
+1. Informe o servidor e a API key e toque "Conectar"
+2. Toque "Compartilhar posição"
 3. Para melhor experiência, use "Adicionar na tela inicial"
 
 O tracker usa `watchPosition` com alta precisão e solicita Wake Lock para manter a tela ligada. A fila de até 1.000 pontos por streamer fica em IndexedDB e sobrevive a recargas. O reenvio acontece com o tracker ativo e remove cada ponto apenas após resposta do servidor.
@@ -671,21 +676,19 @@ Cada ponto carrega o horário da coleta. Pontos mais antigos que 60 segundos ou 
 
 Acesse `https://SEU-DOMINIO/panel/` e faça login com sua **API key**.
 
-**Tabs disponíveis:**
-- **Dashboard** — Status ao vivo, GPS, health score, uptime
-- **Perfil** — Editar nome, avatar, cor, redes sociais
-- **Stream Keys** — Gerenciar destinos RTMP (Twitch, YouTube, Kick) com toggle liga/desliga
-- **Overlays** — URLs copiáveis para cada overlay OBS + config do field agent
-- **LivePix** — Configurar token para alertas de doação no overlay
+**Abas:**
+- **Início** — Status ao vivo, velocidade, saúde do vídeo e posição; API key, `.env` do field agent, link da PWA e "Gerar nova key"
+- **Perfil** — Nome, foto, cor no mapa, redes sociais; mostrar ou esconder a posição no mapa público; excluir a conta
+- **Destinos** — Destinos RTMP (Twitch, YouTube, Kick ou outro servidor), até 5, com liga/desliga
+- **Overlays** — URLs copiáveis de cada overlay OBS, "Gerar nova pull key" e o token LivePix
 
 ### Painel Admin (`/admin/`)
 
 Acesse `https://SEU-DOMINIO/admin/` e faça login com o **ADMIN_TOKEN**.
 
-**Tabs disponíveis:**
-- **Dashboard** — Contadores: registrados, aprovados, online, field agents, dashboards
-- **Streamers** — Tabela completa com ações (aprovar, crown, remover) e filtros (todos/pendentes/aprovados/online)
-- **Monitor** — Telemetria em tempo real via WebSocket (GPS, health bar, hardware, rede)
+**Abas:**
+- **Streamers** — Contadores (cadastros, aprovados, conectados, mapas abertos, agentes de campo), busca, filtros (Todos, Pendentes, Ao vivo, Sem vídeo) e ações por streamer: aprovar (ou liberar vídeo), coroar, rotacionar key e remover. "Sem vídeo" lista contas aprovadas automaticamente que o admin ainda não confirmou; "Rotacionar key" gera uma API key nova para o dono quando a atual vazou
+- **Ao vivo** — Quem está conectado agora, em tempo real via WebSocket: saúde do vídeo, velocidade, local, CPU/RAM, bateria e conexões
 
 ---
 
@@ -693,7 +696,7 @@ Acesse `https://SEU-DOMINIO/admin/` e faça login com o **ADMIN_TOKEN**.
 
 ```
 RatoNet/
-├── index.html                    # Dashboard frontend (mapa + sidebar)
+├── index.html                    # Dashboard público (mapa + lista + telemetria)
 ├── pyproject.toml                # Packaging + entry points CLI
 ├── requirements.txt              # Dependências Python
 ├── Dockerfile                    # Container para VPS
@@ -733,7 +736,16 @@ RatoNet/
 │       ├── health.py             # Estados de saúde usados pela automação do OBS
 │       └── obs_controller.py     # OBS WebSocket (troca de cena)
 │
+├── design/                       # Regras visuais (REGRAS.md), guia da base (BASE.md) e galeria de componentes
+│
 ├── static/                       # Arquivos estáticos
+│   ├── css/                      # tokens.css (cores, tipo, espaço) + base.css (componentes)
+│   ├── js/                       # ui.js (folha, segmentado, toast, copiar) + dom.js (escape, URL, cor)
+│   ├── icons/                    # icons.svg (sprite Lucide) + licença
+│   ├── fonts/                    # Barlow Semi Condensed, Atkinson Hyperlegible (woff2) + licenças OFL
+│   ├── brand/                    # Favicons, ícones do app e imagem Open Graph
+│   ├── vendor/leaflet-1.9.4/     # Leaflet local + licença
+│   │
 │   ├── overlays/                 # Overlays para OBS Browser Source
 │   │   ├── map.html              # Mini-mapa Leaflet
 │   │   ├── speed.html            # Velocímetro digital
@@ -742,18 +754,17 @@ RatoNet/
 │   │   └── livepix.html          # Alertas de doação LivePix
 │   │
 │   ├── panel/                    # Painel do Streamer (SPA)
-│   │   └── index.html            # Login + 5 tabs (perfil, keys, overlays, livepix)
+│   │   └── index.html            # Login + 4 abas (início, perfil, destinos, overlays)
 │   │
 │   ├── admin/                    # Painel Admin (SPA)
-│   │   └── index.html            # Login + 3 tabs (dashboard, streamers, monitor)
+│   │   └── index.html            # Login + streamers e ao vivo, com mapa
 │   │
 │   └── pwa/                      # PWA GPS Tracker (celular)
 │       ├── index.html            # Login
 │       ├── tracker.html          # Tracker GPS principal
 │       ├── manifest.json         # PWA manifest
-│       ├── sw.js                 # Service Worker
-│       ├── icon-192.svg          # Ícone app
-│       └── icon-512.svg          # Ícone app (grande)
+│       ├── queue.js              # Fila de posições no IndexedDB
+│       └── sw.js                 # Service Worker
 │
 ├── scripts/
 │   ├── build_field_bundle.py     # Pacote do field agent (hardware-streamer)
@@ -782,6 +793,7 @@ RatoNet/
 | API | Uso | Auth |
 |---|---|---|
 | **Nominatim (OpenStreetMap)** | Reverse geocoding (coordenadas → nome do local) | Nenhuma (rate limit: 1 req/s; identifique a instalação em `DASHBOARD_GEOCODER_USER_AGENT`) |
+| **Tiles do OpenStreetMap** | Fundo do mapa público (o navegador do visitante baixa os tiles) | Nenhuma; a [política de uso](https://operations.osmfoundation.org/policies/tiles/) não aceita tráfego pesado: com muito acesso, aponte `DASHBOARD_MAP_TILE_URL` para outro provedor |
 | **gpsd** | Dados GPS do receptor (via socket local) | Local |
 | **Starlink gRPC** | Telemetria do dish Starlink (experimental) | Local (rede 192.168.100.x) |
 | **OBS WebSocket** | Controle de cenas (fallback automático) | Password local |
@@ -795,12 +807,14 @@ O sistema pode ser estendido para consumir qualquer API REST/WebSocket. A arquit
 | Camada | Tecnologia |
 |---|---|
 | Backend | Python 3.9+, FastAPI, aiosqlite, Pydantic v2, websockets |
-| Frontend | HTML5, JavaScript vanilla, Tailwind CSS (CDN), Leaflet.js |
+| Frontend | HTML5, JavaScript vanilla, CSS próprio (`static/css`), Leaflet.js |
 | Streaming | FFmpeg, SRT, SRTLA (BELABOX), RTMP |
 | Banco | SQLite (async via aiosqlite) |
 | GPS | gpsd, Geolocation Web API (PWA) |
 | Overlays | HTML autocontido (OBS Browser Source) |
 | PWA | Service Worker, Wake Lock API, IndexedDB |
+
+As fontes (OFL), os ícones (Lucide, ISC) e o Leaflet (BSD-2) são servidos localmente, com as licenças nas próprias pastas em `static/`.
 
 ---
 

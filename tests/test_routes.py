@@ -105,6 +105,22 @@ async def test_streamers_list(client):
     assert isinstance(resp.json(), list)
 
 
+async def test_map_config_default_and_env_override(client, monkeypatch):
+    """GET /api/map: OSM por padrão; DASHBOARD_MAP_TILE_URL e DASHBOARD_MAP_ATTRIBUTION trocam o provedor."""
+    from ratonet.config import DashboardConfig
+    for var in ('DASHBOARD_MAP_TILE_URL', 'DASHBOARD_MAP_ATTRIBUTION'):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(settings, 'dashboard', DashboardConfig(_env_file=None))
+    assert (await client.get('/api/map')).json() == {
+        'tile_url': 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'attribution': '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}
+    monkeypatch.setenv('DASHBOARD_MAP_TILE_URL', 'https://tiles.example.com/{z}/{x}/{y}.png')
+    monkeypatch.setenv('DASHBOARD_MAP_ATTRIBUTION', '&copy; Exemplo')
+    monkeypatch.setattr(settings, 'dashboard', DashboardConfig(_env_file=None))
+    assert (await client.get('/api/map')).json() == {
+        'tile_url': 'https://tiles.example.com/{z}/{x}/{y}.png', 'attribution': '&copy; Exemplo'}
+
+
 @pytest.mark.asyncio
 async def test_health(client):
     """GET /api/health retorna dict."""

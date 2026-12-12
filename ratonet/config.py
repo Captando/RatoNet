@@ -125,6 +125,12 @@ class DashboardConfig(EnvSettings):
     geocoder_user_agent: str = Field(
         default="RatoNet/1.0 (https://github.com/Captando/RatoNet)",
         description="User-Agent enviado ao Nominatim; a política exige identificar a instalação (ex.: com um contato)")
+    map_tile_url: str = Field(
+        default="https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        description="Modelo de URL dos tiles do mapa público; o servidor do OSM não aceita tráfego pesado")
+    map_attribution: str = Field(
+        default='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        description="Atribuição (HTML) exigida pelo provedor de tiles, sempre visível no mapa")
 
 
 class Settings(BaseSettings):

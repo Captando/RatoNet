@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import ipaddress
 import json
 import logging
@@ -16,7 +17,8 @@ from anyio import CancelScope
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from ratonet.common.logger import get_logger
@@ -129,7 +131,23 @@ async def security_headers(request: Request, call_next):
     # API key, .env e stream keys em claro não podem ficar no cache de disco do navegador.
     if request.url.path.startswith(("/api/me", "/api/admin")):
         response.headers["Cache-Control"] = "no-store"
+    elif not request.url.path.startswith("/api"):
+        # Sem nomes versionados: revalida pelo ETag (304) e não junta HTML novo com CSS/JS velhos.
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
+
+
+class _GZipForaDaApi(GZipMiddleware):
+    """Comprime HTML e estáticos; /api fica de fora porque /api/me leva keys (BREACH)."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api"):
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_GZipForaDaApi, minimum_size=1024)
 
 
 # Rotas
@@ -242,10 +260,14 @@ async def ws_field(ws: WebSocket, streamer_id: str, key: str = Query(default="")
 # --- Serve frontend estático ---
 
 @app.get("/")
-async def serve_index():
-    """Serve o dashboard frontend."""
-    index_path = STATIC_DIR / "index.html"
-    return FileResponse(index_path)
+async def serve_index(request: Request):
+    """Serve o mapa público. WhatsApp, Facebook, X e LinkedIn só mostram a prévia com URL absoluta."""
+    base = html.escape(str(request.base_url))  # vem do Host, que o cliente escolhe
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    page = page.replace('content="/static/brand/og-image.png"', f'content="{base}static/brand/og-image.png"')
+    page = page.replace("</head>", f'<meta property="og:url" content="{base}">\n'
+                                   f'<link rel="canonical" href="{base}">\n</head>', 1)
+    return HTMLResponse(page)
 
 
 @app.get("/panel")

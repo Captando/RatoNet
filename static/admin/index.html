@@ -1,279 +1,638 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-app>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RatoNet - Admin</title>
-<script src="/static/vendor/tailwindcss-3.4.17.js"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script>
-tailwind.config = {
-  theme: { extend: { colors: { rato: '#ff6600', dark: '#0a0a0a', card: '#141414', border: '#2a2a2a' }, fontFamily: { sans: ['Inter', 'sans-serif'] } } }
-}
-</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>RatoNet · Admin</title>
+<meta name="description" content="Administração da RatoNet: aprovar cadastros, liberar vídeo, trocar keys e acompanhar quem está ao vivo.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-next-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
 <style>
-  body { background: #0a0a0a; }
-  .tab-active { border-color: #ff6600; color: #ff6600; }
-  .toast { animation: slideIn .3s ease; }
-  @keyframes slideIn { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+/* Só posição e grade desta página; cor, forma e tipo vêm da base (var(--...)). */
+.mapa { position: fixed; inset: 0; z-index: var(--z-mapa); }
+
+/* login: cartão de vidro no meio, sobre o mapa */
+.entrar { position: fixed; z-index: var(--z-painel); inset: calc(var(--topo) + env(safe-area-inset-top, 0px)) 0 0;
+  display: grid; place-items: center; padding: var(--e-16); overflow-y: auto; }
+.entrar-cartao { width: min(420px, 100%); padding: var(--e-32) var(--e-24) var(--e-24); display: grid; gap: var(--e-20); }
+.entrar-cartao p { color: var(--texto-2); margin-top: var(--e-8); }
+
+/* painéis: lista à esquerda; acima de 1180 o "ao vivo" fica fixo à direita e o mapa no meio */
+.cena { position: fixed; z-index: var(--z-painel);
+  inset: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-16)) max(var(--e-16), env(safe-area-inset-right)) var(--e-16) max(var(--e-16), env(safe-area-inset-left));
+  display: grid; grid-template-columns: min(640px, calc(100vw - var(--e-32) - 180px)); grid-template-rows: minmax(0, 1fr);
+  column-gap: var(--e-16); pointer-events: none; }
+.cena > .painel { pointer-events: auto; }
+@media (max-width: 1179px) {
+  .cena[data-aba="streamers"] #tab-monitor, .cena[data-aba="monitor"] #tab-streamers { display: none; }
+}
+@media (min-width: 1180px) {
+  .cena { grid-template-columns: min(640px, calc(100vw - var(--coluna-telemetria) - 320px)) minmax(0, 1fr) var(--coluna-telemetria); }
+  #tab-monitor { grid-column: 3; margin-bottom: var(--e-16); } /* termina acima da atribuição do mapa */
+  .abas-barra { display: none; }
+}
+@media (max-width: 767px) {
+  .cena { inset: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-8)) max(var(--e-8), env(safe-area-inset-right))
+      calc(var(--toque) + var(--e-32) + env(safe-area-inset-bottom, 0px)) max(var(--e-8), env(safe-area-inset-left));
+    grid-template-columns: minmax(0, 1fr); }
+  .mapa, .controles { display: none; } /* no celular o mapa não aparece: a lista ocupa a tela e não se gasta dado com tiles */
+  .painel { overflow-y: auto; overscroll-behavior: contain; } /* o cabeçalho rola junto e a lista ganha a tela */
+  .painel-corpo { flex: none; overflow: visible; padding-inline: var(--e-4); }
+  .painel-cabeca { padding: var(--e-16) var(--e-16) var(--e-12); }
+}
+.painel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.painel-cabeca { display: grid; gap: var(--e-12); padding: var(--e-20) var(--e-20) var(--e-12); }
+.painel-titulo { display: flex; align-items: center; justify-content: space-between; gap: var(--e-12); }
+.painel-corpo { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--e-4) var(--e-8) var(--e-16);
+  scrollbar-width: thin; scrollbar-color: var(--linha-forte) transparent; }
+/* tela baixa (celular deitado): o painel inteiro rola, senão sobra uma fresta para a lista */
+@media (max-height: 560px) { .painel { overflow-y: auto; } .painel-corpo { flex: none; overflow: visible; } }
+.botao-icone[aria-busy="true"] .ico { display: none; }
+
+/* números do sistema: uma faixa, não cartões */
+.numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: var(--e-12) var(--e-16);
+  padding: var(--e-12) 0; border-block: 1px solid var(--linha); }
+.numeros > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: var(--e-4); min-width: 0; }
+.numeros dt { font-size: var(--texto-14); color: var(--texto-3); overflow-wrap: anywhere; }
+.numeros dd { margin: 0; font-size: var(--texto-24); line-height: 1; }
+
+/* colunas iguais à maior etiqueta; ocupa a largura toda e só rola de lado se não couber (320 px) */
+/* o padding de 4 guarda o anel de foco; scroll-padding faz o item focado entrar com o anel inteiro */
+.filtros-rolo { overflow-x: auto; scrollbar-width: none; padding: var(--e-4); margin: calc(-1 * var(--e-4)); scroll-padding-inline: var(--e-4); }
+.filtros-rolo::-webkit-scrollbar { display: none; }
+.filtros { display: grid; width: max-content; min-width: 100%; }
+.filtros button { padding-inline: var(--e-4); } /* 4 de lado: cabe inteiro em 390; as colunas esticam até a largura toda */
+
+.abas-barra { position: fixed; z-index: calc(var(--z-topo) + 1); padding: var(--e-4); border-radius: calc(var(--raio-linha) + var(--e-4)); }
+@media (min-width: 768px) {
+  .abas-barra { top: calc(env(safe-area-inset-top, 0px) + (var(--topo) - var(--toque) - 2px) / 2 - var(--e-4)); left: 50%; transform: translateX(-50%);
+    background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (max-width: 767px) {
+  .abas-barra { left: max(var(--e-8), env(safe-area-inset-left)); right: max(var(--e-8), env(safe-area-inset-right));
+    bottom: calc(var(--e-8) + env(safe-area-inset-bottom, 0px)); --vidro-veu: var(--vidro-veu-folha); } /* pela variável: o fundo sólido da base (reduzir transparência) continua valendo */
+  .abas { display: grid; width: 100%; }
+}
+
+/* linha de streamer: avatar | nome, e-mail, selos; ações embaixo */
+.st { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--e-12); padding: var(--e-12); }
+.st + .st, .av + .av { border-top: 1px solid var(--linha-fraca); }
+/* recuo no container: o texto dos terciários alinha ao nome em toda linha, também na que quebra; o secundário (com borda) volta para o nome */
+.st-acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--e-4) var(--e-8); margin-left: calc(-1 * var(--e-12)); }
+.st-acoes .botao-secundario { padding-inline: var(--e-16); margin-left: var(--e-12); }
+
+/* ao vivo: linha + dados */
+.av .linha { padding-bottom: var(--e-8); min-height: 0; }
+.av .dados { padding: 0 var(--e-12) var(--e-12) calc(40px + var(--e-24)); }
+@media (max-width: 767px) { .av .dados { padding-left: var(--e-12); } }
+
+.controles { position: fixed; z-index: var(--z-painel); right: max(var(--e-16), env(safe-area-inset-right)); bottom: var(--e-32); }
+@media (min-width: 1180px) { .controles { right: calc(var(--coluna-telemetria) + var(--e-32)); } }
 </style>
 </head>
-<body class="font-sans text-gray-200 min-h-screen">
+<body>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+<div id="mapa" class="mapa"></div>
 
-<!-- Login -->
-<div id="login-screen" class="flex items-center justify-center min-h-screen px-4">
-  <div class="bg-card border border-border rounded-xl p-8 w-full max-w-md">
-    <div class="text-center mb-6">
-      <h1 class="text-2xl font-bold text-rato">RatoNet Admin</h1>
-      <p class="text-gray-400 text-sm mt-1">Painel de Administracao</p>
-    </div>
-    <div>
-      <label class="block text-sm text-gray-400 mb-2">Admin Token</label>
-      <input id="login-token" type="password" placeholder="Token..." class="w-full bg-dark border border-border rounded-lg px-4 py-3 text-white focus:border-rato focus:outline-none">
-      <button onclick="doLogin()" class="w-full mt-4 bg-rato hover:bg-orange-600 text-white font-semibold py-3 rounded-lg transition">Entrar</button>
-      <p id="login-error" class="text-red-400 text-sm mt-2 hidden"></p>
+<header class="topo">
+  <div class="topo-esq">
+    <a class="marca" href="/"><svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></a>
+    <span class="topo-divisor" aria-hidden="true"></span>
+    <span class="texto-2 esconder-celular">Admin</span>
+  </div>
+  <div class="topo-dir">
+    <button id="sair" type="button" class="botao botao-terciario" aria-label="Sair" hidden onclick="doLogout()"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-sair"/></svg><span class="esconder-celular">Sair</span></button>
+  </div>
+</header>
+
+<main id="conteudo">
+  <!-- Login -->
+  <section id="login-screen" class="entrar">
+    <!-- action="#" e campo sem name: Enter antes do JS carregar não leva o token para a URL -->
+    <form id="login-form" class="entrar-cartao vidro" action="#" novalidate>
+      <div>
+        <h1 class="h2">Entrar no admin</h1>
+        <p>Use o token definido em <span class="num" translate="no">ADMIN_TOKEN</span> no .env do servidor.</p>
+      </div>
+      <div class="campo">
+        <label for="login-token">Token de admin</label>
+        <div class="campo-segredo">
+          <input class="entrada num" id="login-token" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="login-ajuda">
+          <button type="button" class="botao botao-icone" data-segredo="login-token" data-nome="token" aria-pressed="false" aria-label="Mostrar token"><svg class="ico ico-mostrar" aria-hidden="true"><use href="/static/icons/icons.svg#i-olho"/></svg><svg class="ico ico-ocultar" aria-hidden="true"><use href="/static/icons/icons.svg#i-olho-fechado"/></svg></button>
+        </div>
+        <p class="campo-ajuda" id="login-ajuda">O token fica só nesta aba e some quando ela fecha.</p>
+        <p class="campo-erro" id="login-error" role="alert" hidden><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-alerta"/></svg><span id="login-error-texto"></span></p>
+      </div>
+      <button id="login-botao" type="submit" class="botao botao-primario botao-largo">Entrar</button>
+    </form>
+  </section>
+
+  <!-- Painel -->
+  <div id="panel" class="cena" data-aba="streamers" hidden>
+    <section id="tab-streamers" class="painel vidro tab-content" aria-labelledby="titulo-streamers">
+      <header class="painel-cabeca">
+        <div class="painel-titulo">
+          <h1 id="titulo-streamers" class="h2" tabindex="-1">Streamers</h1>
+          <button id="atualizar" type="button" class="botao botao-icone" aria-label="Atualizar lista e números"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-atualizar"/></svg></button>
+        </div>
+        <dl class="numeros">
+          <div><dt>Cadastros</dt><dd class="num forte" id="st-registered">–</dd></div>
+          <div><dt>Aprovados</dt><dd class="num forte" id="st-approved">–</dd></div>
+          <div><dt>Conectados</dt><dd class="num forte" id="st-online">–</dd></div>
+          <div><dt>Mapas abertos</dt><dd class="num forte" id="st-dashboards">–</dd></div>
+          <div><dt>Agentes de campo</dt><dd class="num forte" id="st-agents">–</dd></div>
+        </dl>
+        <div class="filtros-rolo"><div id="filtros" class="segmentado filtros" data-segmentado role="group" aria-label="Filtrar streamers">
+          <button type="button" data-valor="all" aria-pressed="true">Todos</button>
+          <button type="button" data-valor="pending" aria-pressed="false">Pendentes</button>
+          <button type="button" data-valor="online" aria-pressed="false">Ao vivo</button>
+          <button type="button" data-valor="novideo" aria-pressed="false">Sem vídeo</button>
+        </div></div>
+        <div class="campo">
+          <label for="busca" class="sr">Buscar streamer</label>
+          <input id="busca" class="entrada" type="search" name="busca" placeholder="Buscar por nome ou e-mail…" autocomplete="off" spellcheck="false">
+        </div>
+        <p id="lista-info" class="legenda texto-3" aria-live="polite"></p>
+      </header>
+      <div class="painel-corpo">
+        <ul id="streamers-table" class="lista" role="list"></ul>
+      </div>
+    </section>
+
+    <section id="tab-monitor" class="painel vidro tab-content" aria-labelledby="titulo-monitor">
+      <header class="painel-cabeca">
+        <h2 id="titulo-monitor">Ao vivo agora</h2>
+        <p class="legenda texto-2"><span id="monitor-info"></span><span id="ws-status">Conectando…</span></p>
+      </header>
+      <div class="painel-corpo">
+        <ul id="monitor-cards" class="lista" role="list"></ul>
+        <div id="monitor-empty" class="vazio">
+          <svg class="vazio-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+          <h3>Ninguém conectado agora</h3>
+          <p>Quando um streamer ligar o agente de campo ou a PWA, ele aparece aqui com a saúde do vídeo.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Abas: no alto, no meio do topo; no celular, embaixo (REGRAS). Fora do <header>: o backdrop-filter dele prenderia o position:fixed. -->
+<nav id="abas-barra" class="abas-barra vidro" aria-label="Seções do admin" hidden>
+  <div id="abas" class="segmentado abas" data-segmentado role="group" aria-label="Seção">
+    <button type="button" data-valor="streamers" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-usuario"/></svg>Streamers</button>
+    <button type="button" data-valor="monitor" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-ao-vivo"/></svg>Ao vivo</button>
+  </div>
+</nav>
+
+<div id="controles" class="controles-mapa controles vidro" role="group" aria-label="Controles do mapa" hidden>
+  <button type="button" class="botao botao-icone" data-mapa="mais" aria-label="Aproximar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mais"/></svg></button>
+  <button type="button" class="botao botao-icone" data-mapa="menos" aria-label="Afastar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-menos"/></svg></button>
+  <hr>
+  <button type="button" class="botao botao-icone" data-mapa="enquadrar" aria-label="Mostrar todos no mapa"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-enquadrar"/></svg></button>
+</div>
+
+<dialog id="dialogo" class="dialogo" aria-labelledby="dlg-titulo" aria-describedby="dlg-corpo">
+  <h2 id="dlg-titulo" class="h3"></h2>
+  <div id="dlg-corpo" class="prosa"></div>
+  <div id="dlg-exigir" class="campo" hidden>
+    <label for="dlg-campo" id="dlg-campo-rotulo"></label>
+    <input id="dlg-campo" class="entrada" type="text" autocomplete="off" spellcheck="false" autocapitalize="off">
+  </div>
+  <div id="dlg-key" class="campo" hidden>
+    <label for="dlg-key-valor">API key nova</label>
+    <div class="campo-acao">
+      <input id="dlg-key-valor" class="entrada num" type="text" readonly spellcheck="false">
+      <button type="button" class="botao botao-secundario" data-copiar-de="#dlg-key-valor" data-copiado="Copiada"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-copiar"/></svg><span class="rotulo">Copiar key</span></button>
     </div>
   </div>
-</div>
-
-<!-- Panel -->
-<div id="panel" class="hidden">
-  <header class="bg-card border-b border-border px-4 py-3 flex items-center justify-between sticky top-0 z-50">
-    <span class="text-rato font-bold text-lg"><i class="fas fa-shield-alt mr-2"></i>RatoNet Admin</span>
-    <button onclick="doLogout()" class="text-gray-500 hover:text-gray-300 text-sm"><i class="fas fa-sign-out-alt"></i> Sair</button>
-  </header>
-
-  <nav class="bg-card border-b border-border overflow-x-auto">
-    <div class="flex px-4 gap-1 min-w-max">
-      <button onclick="switchTab('dashboard')" data-tab="dashboard" class="tab-btn px-4 py-3 text-sm border-b-2 border-transparent text-gray-400 hover:text-gray-200 transition whitespace-nowrap"><i class="fas fa-chart-bar mr-1"></i> Dashboard</button>
-      <button onclick="switchTab('streamers')" data-tab="streamers" class="tab-btn px-4 py-3 text-sm border-b-2 border-transparent text-gray-400 hover:text-gray-200 transition whitespace-nowrap"><i class="fas fa-users mr-1"></i> Streamers</button>
-      <button onclick="switchTab('monitor')" data-tab="monitor" class="tab-btn px-4 py-3 text-sm border-b-2 border-transparent text-gray-400 hover:text-gray-200 transition whitespace-nowrap"><i class="fas fa-satellite mr-1"></i> Monitor</button>
-    </div>
-  </nav>
-
-  <main class="max-w-6xl mx-auto px-4 py-6">
-    <!-- Dashboard -->
-    <div id="tab-dashboard" class="tab-content">
-      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
-        <div class="bg-card border border-border rounded-xl p-4 text-center">
-          <p class="text-gray-500 text-xs">Registrados</p>
-          <p id="st-registered" class="text-2xl font-bold text-white">-</p>
-        </div>
-        <div class="bg-card border border-border rounded-xl p-4 text-center">
-          <p class="text-gray-500 text-xs">Aprovados</p>
-          <p id="st-approved" class="text-2xl font-bold text-green-400">-</p>
-        </div>
-        <div class="bg-card border border-border rounded-xl p-4 text-center">
-          <p class="text-gray-500 text-xs">Online</p>
-          <p id="st-online" class="text-2xl font-bold text-rato">-</p>
-        </div>
-        <div class="bg-card border border-border rounded-xl p-4 text-center">
-          <p class="text-gray-500 text-xs">Dashboards</p>
-          <p id="st-dashboards" class="text-2xl font-bold text-blue-400">-</p>
-        </div>
-        <div class="bg-card border border-border rounded-xl p-4 text-center">
-          <p class="text-gray-500 text-xs">Field Agents</p>
-          <p id="st-agents" class="text-2xl font-bold text-purple-400">-</p>
-        </div>
-      </div>
-      <div id="online-list" class="space-y-2"></div>
-    </div>
-
-    <!-- Streamers -->
-    <div id="tab-streamers" class="tab-content hidden">
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
-        <h2 class="text-lg font-semibold">Gerenciar Streamers</h2>
-        <div class="flex gap-2 flex-wrap">
-          <button onclick="filterStreamers('all')" data-filter="all" class="filter-btn px-3 py-1.5 text-xs rounded-full bg-card border border-border hover:border-rato transition">Todos</button>
-          <button onclick="filterStreamers('pending')" data-filter="pending" class="filter-btn px-3 py-1.5 text-xs rounded-full bg-card border border-border hover:border-rato transition">Pendentes</button>
-          <button onclick="filterStreamers('approved')" data-filter="approved" class="filter-btn px-3 py-1.5 text-xs rounded-full bg-card border border-border hover:border-rato transition">Aprovados</button>
-          <button onclick="filterStreamers('online')" data-filter="online" class="filter-btn px-3 py-1.5 text-xs rounded-full bg-card border border-border hover:border-rato transition">Online</button>
-        </div>
-      </div>
-      <div id="streamers-table" class="space-y-2"></div>
-    </div>
-
-    <!-- Monitor -->
-    <div id="tab-monitor" class="tab-content hidden">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold">Monitor ao Vivo</h2>
-        <span id="ws-status" class="text-xs px-2 py-1 rounded-full bg-gray-600/30 text-gray-400">Desconectado</span>
-      </div>
-      <div id="monitor-cards" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
-      <p id="monitor-empty" class="text-center text-gray-500 py-8">Nenhum streamer ao vivo</p>
-    </div>
-  </main>
-</div>
-
-<!-- Toast -->
-<div id="toast" class="fixed top-4 right-4 z-50 hidden">
-  <div class="toast bg-card border border-border rounded-lg px-4 py-3 shadow-lg flex items-center gap-2">
-    <i id="toast-icon" class="fas fa-check text-green-400"></i>
-    <span id="toast-text" class="text-sm"></span>
+  <div class="dialogo-acoes">
+    <button id="dlg-cancelar" type="button" class="botao botao-secundario">Cancelar</button>
+    <button id="dlg-ok" type="button" class="botao botao-primario"></button>
   </div>
-</div>
+</dialog>
 
+<script src="/static/vendor/leaflet-1.9.4/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
 <script src="/static/js/dom.js"></script>
+<script src="/static/js/ui.js"></script>
 <script>
-const { escapeHTML: esc, safeURL, color: safeColor } = RatoNetUI;
+const { escapeHTML: esc, color: safeColor } = RatoNetUI;
+const SESSAO = 'ratonet_admin_token';
+const ICONES = '/static/icons/icons.svg';
+const OSM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const $ = id => document.getElementById(id);
+const fmtNum = new Intl.NumberFormat('pt-BR', { useGrouping: false, maximumFractionDigits: 0 });
+const fmtData = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
+const telaComMapa = matchMedia('(min-width: 768px)');
+const telaLarga = matchMedia('(min-width: 1180px)');
+const ico = nome => `<svg class="ico" aria-hidden="true"><use href="${ICONES}#i-${nome}"/></svg>`;
+const plural = (n, um, varios) => `${fmtNum.format(n)} ${n === 1 ? um : varios}`;
+
 let TOKEN = '';
 let allStreamers = [];
 let currentFilter = 'all';
+let busca = '';
+let estadoLista = 'carregando';  // 'carregando' | 'ok' | 'erro'
+let erroLista = '';
 let liveStreamers = {};
+let chaveAoVivo = '';
 let ws = null;
+let wsTimer = null;
+
+// --- API (Bearer no header; nunca na URL) ---
+class ErroAPI extends Error { constructor(msg, status) { super(msg); this.status = status; } }
+
+function mensagemDeErro(status, detalhe) {
+  if (status === 401) return 'Token recusado. Confira o ADMIN_TOKEN no .env do servidor e entre de novo.';
+  if (status === 429) return 'Muitas tentativas com token errado deste endereço. Espere alguns minutos e tente de novo.';
+  if (status === 503) return 'O admin está desligado: falta ADMIN_TOKEN no .env do servidor ou ele tem menos de 24 caracteres. Defina um token longo e reinicie o servidor.';
+  if (status === 404) return 'Esse streamer não existe mais. A lista foi atualizada.';
+  return typeof detalhe === 'string' && detalhe ? detalhe : `O servidor respondeu com erro ${status}. Tente de novo em instantes.`;
+}
+
+async function pedir(path, { method = 'GET', token = TOKEN } = {}) {
+  let r;
+  try { r = await fetch(path, { method, headers: { 'Authorization': `Bearer ${token}` } }); }
+  catch { throw new ErroAPI('Sem conexão com o servidor. Confira a internet e tente de novo.', 0); }
+  if (r.ok) return r.json().catch(() => ({}));
+  let detalhe = '';
+  try { detalhe = (await r.json()).detail; } catch {}
+  throw new ErroAPI(mensagemDeErro(r.status, detalhe), r.status);
+}
 
 // --- Auth ---
+function mostrarErroLogin(msg) {
+  const campo = $('login-token');
+  $('login-error-texto').textContent = msg;
+  $('login-error').hidden = false;
+  campo.setAttribute('aria-invalid', 'true');
+  campo.setAttribute('aria-describedby', 'login-ajuda login-error');
+  campo.focus();
+}
+
 async function doLogin() {
-  const token = document.getElementById('login-token').value.trim();
-  if (!token) return;
+  const campo = $('login-token');
+  const token = campo.value.trim();
+  if (!token) return mostrarErroLogin('Cole o token de admin para entrar.');
+  const botao = $('login-botao');
+  botao.setAttribute('aria-busy', 'true');
+  botao.textContent = 'Entrando…';
   try {
-    const r = await fetch('/api/admin/streamers', { headers: { 'Authorization': `Bearer ${token}` } });
-    if (!r.ok) throw new Error('Token invalido');
+    const lista = await pedir('/api/admin/streamers', { token });
     TOKEN = token;
-    sessionStorage.setItem('ratonet_admin_token', token);
-    allStreamers = await r.json();
+    sessionStorage.setItem(SESSAO, token);
+    allStreamers = Array.isArray(lista) ? lista : [];
+    estadoLista = 'ok';
+    campo.removeAttribute('aria-invalid');
+    campo.setAttribute('aria-describedby', 'login-ajuda');
+    $('login-error').hidden = true;
     showPanel();
   } catch (e) {
-    document.getElementById('login-error').textContent = e.message;
-    document.getElementById('login-error').classList.remove('hidden');
+    if (e.status === 401 || e.status === 503) sessionStorage.removeItem(SESSAO);
+    mostrarErroLogin(e.message);
+  } finally {
+    botao.removeAttribute('aria-busy');
+    botao.textContent = 'Entrar';
   }
 }
 
-function doLogout() { sessionStorage.removeItem('ratonet_admin_token'); location.reload(); }
+function doLogout() { sessionStorage.removeItem(SESSAO); location.reload(); }
+
+// Token deixou de valer no meio do uso (trocado no servidor): volta ao login com o motivo.
+function semPermissao(msg) {
+  TOKEN = '';
+  sessionStorage.removeItem(SESSAO);
+  clearTimeout(wsTimer);
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  $('panel').hidden = $('abas-barra').hidden = $('sair').hidden = $('controles').hidden = true;
+  $('login-screen').hidden = false;
+  $('login-token').value = '';
+  mostrarErroLogin(msg);
+}
+
+$('login-form').addEventListener('submit', e => { e.preventDefault(); doLogin(); });
 
 window.addEventListener('DOMContentLoaded', async () => {
-  localStorage.removeItem('ratonet_admin_token'); // token persistido por versões antigas
-  const saved = sessionStorage.getItem('ratonet_admin_token');
-  if (saved) { document.getElementById('login-token').value = saved; await doLogin(); }
+  localStorage.removeItem(SESSAO); // token persistido por versões antigas
+  iniciarMapa();
+  const saved = sessionStorage.getItem(SESSAO);
+  if (saved) { $('login-token').value = saved; await doLogin(); }
 });
 
 function showPanel() {
-  document.getElementById('login-screen').classList.add('hidden');
-  document.getElementById('panel').classList.remove('hidden');
-  switchTab('dashboard');
+  $('login-screen').hidden = true;
+  $('panel').hidden = $('abas-barra').hidden = $('sair').hidden = false;
+  $('controles').hidden = !mapa;
+  mostrarAba('streamers');
+  renderStreamers();
+  $('titulo-streamers').focus({ preventScroll: true }); // o botão Entrar sumiu: o foco não pode cair no body
   loadStats();
   connectWS();
 }
 
-// --- Tabs ---
-function switchTab(name) {
-  document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
-  document.querySelectorAll('.tab-btn').forEach(el => { el.classList.remove('tab-active'); el.classList.add('text-gray-400'); });
-  document.getElementById(`tab-${name}`).classList.remove('hidden');
-  const btn = document.querySelector(`[data-tab="${name}"]`);
-  if (btn) { btn.classList.add('tab-active'); btn.classList.remove('text-gray-400'); }
-  if (name === 'streamers') loadStreamers();
+// --- Abas (só abaixo de 1180 px; acima, as duas ficam lado a lado) ---
+function mostrarAba(name) {
+  $('panel').dataset.aba = name;
+  RatoUI.segmentado($('abas')).selecionar(name);
 }
 
-// --- Dashboard ---
+function switchTab(name) {
+  name = name === 'monitor' ? 'monitor' : 'streamers';
+  mostrarAba(name);
+  if (name === 'streamers') loadStreamers();
+}
+$('abas').addEventListener('segmentado:mudou', e => switchTab(e.detail.valor));
+
+// --- Números ---
+function setNum(id, v) { $(id).textContent = Number.isFinite(v) ? fmtNum.format(v) : '–'; }
+
 async function loadStats() {
-  const r = await fetch('/api/status');
-  if (!r.ok) return;
-  const d = await r.json();
-  document.getElementById('st-registered').textContent = d.streamers_registered;
-  document.getElementById('st-approved').textContent = d.streamers_approved;
-  document.getElementById('st-online').textContent = d.streamers_online;
-  document.getElementById('st-dashboards').textContent = d.dashboard_clients;
-  document.getElementById('st-agents').textContent = d.field_agents;
+  try {
+    const d = await pedir('/api/admin/stats');
+    setNum('st-registered', d.registered);
+    setNum('st-approved', d.approved);
+    setNum('st-online', d.online);
+    setNum('st-dashboards', d.dashboards);
+    setNum('st-agents', d.field_agents);
+  } catch (e) {
+    if (e.status === 401) semPermissao(e.message);
+  }
 }
 
 // --- Streamers ---
 async function loadStreamers() {
-  const r = await fetch('/api/admin/streamers', { headers: { 'Authorization': `Bearer ${TOKEN}` } });
-  if (r.ok) allStreamers = await r.json();
+  const botao = $('atualizar');
+  botao.setAttribute('aria-busy', 'true');
+  if (!allStreamers.length) { estadoLista = 'carregando'; renderStreamers(); }
+  try {
+    const lista = await pedir('/api/admin/streamers');
+    allStreamers = Array.isArray(lista) ? lista : [];
+    estadoLista = 'ok';
+  } catch (e) {
+    if (e.status === 401) return semPermissao(e.message);
+    if (allStreamers.length) RatoUI.toast(e.message, { tipo: 'erro' });
+    else { estadoLista = 'erro'; erroLista = e.message; }
+  } finally {
+    botao.removeAttribute('aria-busy');
+  }
   renderStreamers();
 }
 
+const FILTROS = {
+  all: () => true,
+  pending: s => !s.approved,
+  online: s => s.is_live,
+  novideo: s => s.approved && !s.approved_by_admin,
+};
+const NOMES_FILTRO = { all: 'Todos', pending: 'Pendentes', online: 'Ao vivo', novideo: 'Sem vídeo' };
+
 function filterStreamers(filter) {
-  currentFilter = filter;
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('border-rato', 'text-rato'));
-  const btn = document.querySelector(`[data-filter="${filter}"]`);
-  if (btn) { btn.classList.add('border-rato', 'text-rato'); }
+  currentFilter = FILTROS[filter] ? filter : 'all';
+  RatoUI.segmentado($('filtros')).selecionar(currentFilter);
   renderStreamers();
+}
+$('filtros').addEventListener('segmentado:mudou', e => filterStreamers(e.detail.valor));
+// a 320 o filtro rola de lado, e o Chrome não rola no foco um item meio visível: traz inteiro (com o anel, pelo scroll-padding)
+$('filtros').addEventListener('focusin', e => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+$('busca').addEventListener('input', e => { busca = e.target.value.trim(); renderStreamers(); });
+$('atualizar').addEventListener('click', () => { loadStreamers(); loadStats(); });
+
+function vazioHTML(titulo, texto = '', botao = '') {
+  return `<li class="vazio"><svg class="vazio-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="${ICONES}#pino-rato"/></svg>`
+    + `<h3>${titulo}</h3>${texto ? `<p>${texto}</p>` : ''}${botao}</li>`;
+}
+
+function dataCadastro(valor) {
+  const d = new Date(valor);
+  return valor && !isNaN(d) ? `<span>Cadastro ${fmtData.format(d)}</span>` : '';
+}
+
+function linhaStreamer(s, i) {
+  const id = esc(s.id);
+  const cor = safeColor(s.color);
+  // Sem <img>: avatar de cadastro é URL de terceiro (viraria pixel de rastreamento); a inicial é local.
+  const avatar = `<span class="avatar" style="--cor:${cor};--cor-texto:${RatoUI.corDoTexto(cor)}" aria-hidden="true">${esc(RatoUI.iniciais(s.name))}</span>`;
+  const selos = [
+    !s.approved ? '<span class="selo selo-instavel">Pendente</span>'
+      : s.approved_by_admin ? '<span class="selo">Aprovado</span>'
+      : '<span class="selo selo-off">Auto-aprovado, sem vídeo</span>',
+  ];
+  if (s.is_live) {
+    const vivo = liveStreamers[s.id];
+    selos.push(vivo && !vivo.is_live ? '<span class="selo">Só telemetria</span>' : '<span class="selo selo-vivo">Ao vivo</span>');
+  }
+  if (s.is_crown) selos.push('<span class="selo">Coroado</span>');
+
+  // ações só em texto: não há ícone de coroa, e ícone em umas e não em outras desalinha a fileira
+  let acoes = '';
+  if (!s.approved_by_admin) acoes += `<button type="button" class="botao botao-secundario" data-action="approve" data-id="${id}">${s.approved ? 'Liberar vídeo' : 'Aprovar'}</button>`;
+  acoes += `<button type="button" class="botao botao-terciario" data-action="crown" data-id="${id}">${s.is_crown ? 'Tirar coroa' : 'Coroar'}</button>`;
+  acoes += `<button type="button" class="botao botao-terciario" data-action="rotate" data-id="${id}">Rotacionar key</button>`;
+  acoes += `<button type="button" class="botao botao-terciario" data-action="remove" data-id="${id}">Remover</button>`;
+
+  return `<li class="st">${avatar}<div class="linha-txt">`
+    + `<p class="linha-titulo" id="st-nome-${i}">${esc(s.name)}</p>`
+    + `<p class="linha-sub"><span>${esc(s.email)}</span></p>`
+    + `<p class="linha-meta">${selos.join('')}${dataCadastro(s.created_at)}</p></div>`
+    + `<div class="st-acoes" role="group" aria-labelledby="st-nome-${i}">${acoes}</div></li>`;
 }
 
 function renderStreamers() {
-  let list = allStreamers;
-  if (currentFilter === 'pending') list = list.filter(s => !s.approved_by_admin);
-  else if (currentFilter === 'approved') list = list.filter(s => s.approved);
-  else if (currentFilter === 'online') list = list.filter(s => s.is_live);
+  const container = $('streamers-table');
+  const info = $('lista-info');
+  // Reconstruir a lista não pode jogar fora o foco de quem está no teclado.
+  const focado = document.activeElement?.closest?.('#streamers-table button[data-action]');
+  const voltar = focado && [focado.dataset.action, focado.dataset.id];
 
-  const container = document.getElementById('streamers-table');
-  if (list.length === 0) { container.innerHTML = '<p class="text-center text-gray-500 py-8">Nenhum streamer encontrado</p>'; return; }
+  container.toggleAttribute('aria-busy', estadoLista === 'carregando');
+  if (estadoLista === 'carregando') { info.textContent = ''; container.innerHTML = vazioHTML('Carregando streamers…'); return; }
+  if (estadoLista === 'erro') {
+    info.textContent = '';
+    container.innerHTML = vazioHTML('Não deu para carregar a lista', esc(erroLista),
+      '<button type="button" class="botao botao-secundario" data-acao-lista="recarregar">Tentar de novo</button>');
+    return;
+  }
 
-  container.innerHTML = list.map(s => {
-    // Avatar de cadastro pendente não é carregado: a URL é de quem se cadastrou e viraria pixel de rastreamento.
-    // Sem avatar, a inicial é desenhada aqui: o nome não vai para serviço de terceiros.
-    const avatar = s.approved && safeURL(s.avatar_url)
-      ? `<img src="${esc(safeURL(s.avatar_url))}" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full" style="border: 2px solid ${safeColor(s.color)}">`
-      : `<span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold bg-dark" style="border: 2px solid ${safeColor(s.color)}">${esc([...(s.name || '?')][0].toUpperCase())}</span>`;
-    const statusBadge = !s.approved
-      ? '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Pendente</span>'
-      : s.approved_by_admin
-        ? '<span class="text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">Aprovado</span>'
-        : '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Auto-aprovado (sem vídeo)</span>';
-    const liveBadge = s.is_live
-      ? '<span class="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 ml-1">AO VIVO</span>' : '';
-    const crownIcon = s.is_crown ? '<i class="fas fa-crown text-yellow-400 ml-1"></i>' : '';
+  const termo = busca.toLocaleLowerCase('pt-BR');
+  const list = allStreamers.filter(FILTROS[currentFilter])
+    .filter(s => !termo || `${s.name ?? ''} ${s.email ?? ''}`.toLocaleLowerCase('pt-BR').includes(termo));
+  const filtrado = currentFilter !== 'all' || termo;
+  info.textContent = !allStreamers.length ? '' : filtrado
+    ? `${fmtNum.format(list.length)} de ${plural(allStreamers.length, 'streamer', 'streamers')} · ${NOMES_FILTRO[currentFilter]}${termo ? ` · “${busca}”` : ''}`
+    : plural(allStreamers.length, 'streamer', 'streamers');
 
-    let actions = '';
-    if (!s.approved_by_admin) actions += `<button data-action="approve" data-id="${esc(s.id)}" class="text-green-400 hover:text-green-300 text-xs px-2 py-1 rounded border border-green-400/30 hover:bg-green-400/10"><i class="fas fa-check mr-1"></i>${s.approved ? 'Liberar vídeo' : 'Aprovar'}</button>`;
-    actions += `<button data-action="crown" data-id="${esc(s.id)}" class="text-yellow-400 hover:text-yellow-300 text-xs px-2 py-1 rounded border border-yellow-400/30 hover:bg-yellow-400/10"><i class="fas fa-crown"></i></button>`;
-    actions += `<button data-action="remove" data-id="${esc(s.id)}" class="text-red-400 hover:text-red-300 text-xs px-2 py-1 rounded border border-red-400/30 hover:bg-red-400/10"><i class="fas fa-trash"></i></button>`;
+  if (!allStreamers.length) {
+    container.innerHTML = vazioHTML('Nenhum cadastro ainda', 'Os cadastros novos aparecem aqui para você aprovar.');
+  } else if (!list.length) {
+    container.innerHTML = vazioHTML('Nada encontrado',
+      `Nenhum streamer em ${NOMES_FILTRO[currentFilter]}${termo ? ` com “${esc(busca)}”` : ''}.`,
+      '<button type="button" class="botao botao-secundario" data-acao-lista="limpar">Mostrar todos</button>');
+  } else {
+    container.innerHTML = list.map(linhaStreamer).join('');
+  }
 
-    return `
-      <div class="bg-card border border-border rounded-lg p-4 flex flex-col md:flex-row md:items-center gap-3">
-        <div class="flex items-center gap-3 flex-1 min-w-0">
-          ${avatar}
-          <div class="min-w-0">
-            <p class="font-semibold text-sm truncate">${esc(s.name)}${crownIcon}</p>
-            <p class="text-xs text-gray-500 truncate">${esc(s.email)}</p>
-          </div>
-        </div>
-        <div class="flex items-center gap-2 flex-wrap">${statusBadge}${liveBadge}</div>
-        <div class="flex items-center gap-2">${actions}</div>
-      </div>`;
-  }).join('');
+  if (voltar) {
+    const sel = `[data-id="${CSS.escape(voltar[1])}"]`;
+    (container.querySelector(`button[data-action="${voltar[0]}"]${sel}`) || container.querySelector(`button${sel}`))?.focus();
+  }
 }
 
-document.getElementById('streamers-table').addEventListener('click', event => {
+$('streamers-table').addEventListener('click', event => {
+  const lista = event.target.closest('button[data-acao-lista]');
+  if (lista) {
+    if (lista.dataset.acaoLista === 'recarregar') { loadStreamers(); loadStats(); }
+    else { busca = $('busca').value = ''; filterStreamers('all'); }
+    return;
+  }
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const streamer = allStreamers.find(s => s.id === button.dataset.id);
   if (!streamer) return;
-  if (button.dataset.action === 'approve') approveStreamer(streamer.id);
-  if (button.dataset.action === 'crown') toggleCrown(streamer.id);
-  if (button.dataset.action === 'remove') removeStreamer(streamer.id, streamer.name);
+  if (button.dataset.action === 'approve') approveStreamer(streamer.id, button);
+  if (button.dataset.action === 'crown') toggleCrown(streamer.id, button);
+  if (button.dataset.action === 'rotate') rotateKey(streamer.id, streamer.name, button);
+  if (button.dataset.action === 'remove') removeStreamer(streamer.id, streamer.name, button);
 });
 
-async function approveStreamer(id) {
-  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}/approve`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
-  if (r.ok) { showToast('Streamer aprovado!'); await loadStreamers(); loadStats(); }
+// Roda uma ação de linha: botão em "enviando", erro vira aviso com o que fazer. Devolve o resultado ou null.
+async function acao(botao, fn) {
+  botao.setAttribute('aria-busy', 'true');
+  try { return await fn(); }
+  catch (e) {
+    if (e.status === 401) { semPermissao(e.message); return null; }
+    RatoUI.toast(e.message, { tipo: 'erro', duracao: 6000 });
+    if (e.status === 404) { await loadStreamers(); loadStats(); }
+    return null;
+  } finally {
+    botao.removeAttribute('aria-busy');
+  }
 }
 
-async function toggleCrown(id) {
-  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}/crown`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
-  if (r.ok) { const d = await r.json(); showToast(d.message); await loadStreamers(); }
+async function approveStreamer(id, botao) {
+  const s = allStreamers.find(x => x.id === id);
+  const d = await acao(botao, () => pedir(`/api/admin/streamers/${encodeURIComponent(id)}/approve`, { method: 'POST' }));
+  if (!d) return;
+  RatoUI.toast(s?.approved ? `Vídeo liberado para ${s.name}` : `${s?.name ?? 'Streamer'} aprovado`, { tipo: 'ok' });
+  await loadStreamers();
+  loadStats();
 }
 
-async function removeStreamer(id, name) {
-  if (!confirm(`Remover streamer "${name}"? Esta acao nao pode ser desfeita.`)) return;
-  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${TOKEN}` } });
-  if (r.ok) { showToast('Streamer removido'); await loadStreamers(); loadStats(); }
+async function toggleCrown(id, botao) {
+  const s = allStreamers.find(x => x.id === id);
+  const d = await acao(botao, () => pedir(`/api/admin/streamers/${encodeURIComponent(id)}/crown`, { method: 'POST' }));
+  if (!d) return;
+  RatoUI.toast(d.is_crown ? `${s?.name ?? 'Streamer'} coroado` : `Coroa tirada de ${s?.name ?? 'streamer'}`, { tipo: 'ok' });
+  await loadStreamers();
 }
 
-// --- Monitor (WebSocket) ---
+async function rotateKey(id, name, botao) {
+  const ok = await confirmar({
+    titulo: `Rotacionar a key de ${name}?`,
+    paragrafos: [
+      'A API key atual deixa de valer agora. O agente de campo, a PWA e o painel dele caem na hora e só voltam com a key nova.',
+      'A key nova aparece uma vez só, na próxima tela. Copie e mande para ele por um canal seguro.',
+    ],
+    botao: 'Rotacionar key',
+  });
+  if (!ok) return;
+  const d = await acao(botao, () => pedir(`/api/admin/streamers/${encodeURIComponent(id)}/rotate-key`, { method: 'POST' }));
+  if (!d) return;
+  if (d.api_key) mostrarKey(name, d.api_key);
+  await loadStreamers();
+  loadStats();
+}
+
+async function removeStreamer(id, name, botao) {
+  const ok = await confirmar({
+    titulo: `Remover ${name}?`,
+    paragrafos: [
+      'Isso apaga a conta, as keys e os destinos de transmissão, e derruba agora o agente e a posição no mapa.',
+      'Não dá para desfazer: para voltar, ele precisa se cadastrar de novo.',
+    ],
+    exigir: 'remover',
+    botao: 'Remover de vez',
+    destrutivo: true,
+  });
+  if (!ok) return;
+  const d = await acao(botao, () => pedir(`/api/admin/streamers/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+  if (!d) return;
+  RatoUI.toast(`${name} removido`, { tipo: 'ok' });
+  await loadStreamers();
+  loadStats();
+}
+
+// --- Diálogo (texto sempre por textContent: nome do streamer nunca vira HTML) ---
+const dlg = $('dialogo');
+let exigido = '';
+function abrirDialogo(titulo, paragrafos) {
+  $('dlg-titulo').textContent = titulo;
+  $('dlg-corpo').replaceChildren(...paragrafos.map(t => Object.assign(document.createElement('p'), { textContent: t })));
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }));
+}
+
+function confirmar({ titulo, paragrafos, botao, exigir = '', destrutivo = false }) {
+  exigido = exigir;
+  $('dlg-key').hidden = true;
+  $('dlg-exigir').hidden = !exigir;
+  $('dlg-campo').value = '';
+  $('dlg-campo-rotulo').textContent = `Digite ${exigir} para confirmar`;
+  $('dlg-ok').hidden = false;
+  $('dlg-ok').textContent = botao;
+  $('dlg-ok').className = `botao ${destrutivo ? 'botao-destrutivo' : 'botao-primario'}`;
+  $('dlg-ok').disabled = !!exigir;
+  $('dlg-cancelar').textContent = 'Cancelar';
+  const fim = abrirDialogo(titulo, paragrafos);
+  (exigir ? $('dlg-campo') : $('dlg-cancelar')).focus(); // ação destrutiva não fica no botão por padrão
+  return fim;
+}
+
+function mostrarKey(name, key) {
+  exigido = '';
+  $('dlg-exigir').hidden = true;
+  $('dlg-key').hidden = false;
+  $('dlg-key-valor').value = key;
+  $('dlg-ok').hidden = true;
+  $('dlg-cancelar').textContent = 'Fechar';
+  abrirDialogo(`Key nova de ${name}`, ['Ela não aparece de novo depois de fechar. Se perder, rotacione outra vez.'])
+    .then(() => { $('dlg-key-valor').value = ''; }); // não deixa a key no DOM
+  $('dlg-key-valor').select();
+}
+
+const confirmado = () => !exigido || $('dlg-campo').value.trim().toLocaleLowerCase('pt-BR') === exigido;
+$('dlg-campo').addEventListener('input', () => { $('dlg-ok').disabled = !confirmado(); });
+$('dlg-campo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (confirmado()) dlg.close('ok'); } });
+$('dlg-ok').addEventListener('click', () => { if (confirmado()) dlg.close('ok'); });
+$('dlg-cancelar').addEventListener('click', () => dlg.close(''));
+
+// --- Ao vivo (WebSocket público do mapa: mesmo dado que o público vê, posição só se for pública) ---
+function marcarWS(texto) { $('ws-status').textContent = texto; }
+
 function connectWS() {
+  clearTimeout(wsTimer);
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
-  const status = document.getElementById('ws-status');
-
-  ws.onopen = () => { status.textContent = 'Conectado'; status.className = 'text-xs px-2 py-1 rounded-full bg-green-500/20 text-green-400'; };
-  ws.onclose = () => { status.textContent = 'Desconectado'; status.className = 'text-xs px-2 py-1 rounded-full bg-gray-600/30 text-gray-400'; setTimeout(connectWS, 3000); };
-  ws.onerror = () => ws.close();
-
-  ws.onmessage = (e) => {
+  const sock = ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
+  marcarWS('Conectando…');
+  sock.onopen = () => marcarWS('Tempo real');
+  sock.onclose = (e) => {
+    if (ws !== sock) return;
+    ws = null;
+    const lotado = e.code === 1013; // servidor cheio ou este navegador lento: espera mais antes de voltar
+    marcarWS(lotado ? 'Servidor cheio, tentando de novo…' : 'Sem conexão, tentando de novo…');
+    wsTimer = setTimeout(connectWS, lotado ? 10000 : 3000);
+  };
+  sock.onerror = () => sock.close();
+  sock.onmessage = (e) => {
     try {
       const msg = JSON.parse(e.data);
       if (msg.type === 'full_sync') {
@@ -299,81 +658,150 @@ function scheduleMonitor() {
   requestAnimationFrame(() => { monitorPending = false; renderMonitor(); });
 }
 
+const ESTADOS = {
+  healthy: '<span class="selo">Estável</span>',
+  degraded: `<span class="selo selo-instavel">${ico('alerta')}Instável</span>`,
+  critical: '<span class="selo selo-critico">Crítico</span>',
+  down: '<span class="selo selo-off">Sem sinal</span>',
+};
+
+function cartaoAoVivo(s) {
+  const h = s.health || {};
+  const g = s.gps;
+  const hw = s.hardware || {};
+  const cor = safeColor(s.color);
+  const temNota = h.state && h.state !== 'unknown';
+  const nota = temNota ? Math.max(0, Math.min(100, Math.round(Number(h.score) || 0))) : null;
+  const lado = nota === null
+    ? '<span class="linha-lado"><span class="sr">Sem dados de saúde</span><span class="num" aria-hidden="true">–</span><span class="barra-mini"></span></span>'
+    : `<span class="linha-lado"><span class="sr">Saúde do vídeo: </span><span class="num">${nota}</span><span class="sr"> de 100</span><span class="barra-mini" style="--valor:${nota}"></span></span>`;
+
+  const dados = [['Vídeo', esc(h.message || 'Sem dados de vídeo')]];
+  if (g) {
+    dados.push(['Velocidade', `<span class="num">${fmtNum.format(Math.round(Number(g.speed_kmh) || 0))}</span> km/h`]);
+    dados.push(['Local', s.location_name ? esc(s.location_name)
+      : `<span class="num">${RatoUI.coordenadas(Number(g.lat) || 0, Number(g.lng) || 0)}</span>`]);
+  } else {
+    dados.push(['Local', s.location_public === false ? 'Posição privada' : 'Sem posição pública agora']);
+  }
+  const semAparelho = !Number(hw.cpu_percent) && !Number(hw.ram_percent) && hw.battery_percent == null;
+  dados.push(['Aparelho', semAparelho ? 'Sem dados'
+    : `CPU <span class="num">${fmtNum.format(Math.round(Number(hw.cpu_percent) || 0))}</span>% · RAM <span class="num">${fmtNum.format(Math.round(Number(hw.ram_percent) || 0))}</span>%`]);
+  if (hw.battery_percent != null) {
+    dados.push(['Bateria', `<span class="num">${fmtNum.format(Math.round(Number(hw.battery_percent) || 0))}</span>%${hw.battery_charging ? ' · carregando' : ''}`]);
+  }
+  const links = Array.isArray(s.network_links) ? s.network_links : [];
+  if (links.length) {
+    const ativos = links.filter(l => l.connected).length;
+    const nomes = links.map(l => `${esc(l.interface)}${l.connected ? '' : ' (fora)'}`).join(', ');
+    dados.push(['Conexões', `<span class="num">${ativos}</span> de <span class="num">${links.length}</span> ativas<br><span class="texto-3">${nomes}</span>`]);
+  }
+
+  return `<li class="av"><div class="linha">`
+    + `<span class="avatar" style="--cor:${cor};--cor-texto:${RatoUI.corDoTexto(cor)}" aria-hidden="true">${esc(RatoUI.iniciais(s.name))}</span>`
+    + `<span class="linha-txt"><span class="linha-titulo">${esc(s.name)}</span><span class="linha-meta">`
+    + `${s.is_live ? '<span class="selo selo-vivo">Ao vivo</span>' : '<span class="selo">Só telemetria</span>'}${ESTADOS[h.state] || ''}</span></span>`
+    + `${lado}</div><dl class="dados">${dados.map(([t, v]) => `<div><dt>${t}</dt><dd>${v}</dd></div>`).join('')}</dl></li>`;
+}
+
 function renderMonitor() {
-  const container = document.getElementById('monitor-cards');
-  const empty = document.getElementById('monitor-empty');
-  const ids = Object.keys(liveStreamers);
+  const lista = Object.values(liveStreamers)
+    .sort((a, b) => (b.is_live - a.is_live) || String(a.name).localeCompare(String(b.name), 'pt-BR'));
+  setNum('st-online', lista.length);
+  $('monitor-info').textContent = lista.length ? `${plural(lista.length, 'conectado', 'conectados')} · ` : '';
+  $('monitor-empty').hidden = lista.length > 0;
+  $('monitor-cards').innerHTML = lista.map(cartaoAoVivo).join('');
 
-  if (ids.length === 0) { container.innerHTML = ''; empty.classList.remove('hidden'); return; }
-  empty.classList.add('hidden');
-
-  // Also update online list on dashboard tab
-  const onlineList = document.getElementById('online-list');
-  onlineList.innerHTML = ids.map(id => {
-    const s = liveStreamers[id];
-    return `<div class="bg-card border border-border rounded-lg px-4 py-2 flex items-center gap-3">
-      <span class="w-2 h-2 rounded-full bg-green-400"></span>
-      <span class="text-sm">${esc(s.name)}</span>
-      <span class="text-xs text-gray-500 ml-auto">Health: ${esc(s.health?.score ?? '--')}</span>
-    </div>`;
-  }).join('');
-
-  container.innerHTML = ids.map(id => {
-    const s = liveStreamers[id];
-    const h = s.health || {};
-    const g = s.gps || {};
-    const hw = s.hardware || {};
-    const stateColor = { healthy: 'text-green-400', degraded: 'text-yellow-400', critical: 'text-red-400', down: 'text-gray-500' }[h.state] || 'text-gray-400';
-
-    const links = (s.network_links || []).map(l =>
-      `<span class="inline-flex items-center gap-1 text-xs ${l.connected ? 'text-green-400' : 'text-gray-500'}"><span class="w-1.5 h-1.5 rounded-full ${l.connected ? 'bg-green-400' : 'bg-gray-600'}"></span>${esc(l.interface)}</span>`
-    ).join(' ');
-
-    return `
-      <div class="bg-card border border-border rounded-xl p-4">
-        <div class="flex items-center gap-3 mb-3">
-          <span class="w-2 h-2 rounded-full bg-green-400"></span>
-          <h3 class="font-semibold">${esc(s.name)}</h3>
-          <span class="${stateColor} text-xs ml-auto font-semibold uppercase">${esc(h.state || '?')}</span>
-        </div>
-        <div class="grid grid-cols-2 gap-3 text-sm">
-          <div>
-            <p class="text-gray-500 text-xs">Health</p>
-            <div class="flex items-center gap-2">
-              <div class="flex-1 h-2 bg-dark rounded-full overflow-hidden"><div class="h-full rounded-full ${h.score > 70 ? 'bg-green-400' : h.score > 40 ? 'bg-yellow-400' : 'bg-red-400'}" style="width:${Number(h.score) || 0}%"></div></div>
-              <span class="text-xs font-mono">${esc(h.score ?? '--')}</span>
-            </div>
-          </div>
-          <div>
-            <p class="text-gray-500 text-xs">GPS</p>
-            <p class="font-mono text-xs">${g.lat?.toFixed(4) || '--'}, ${g.lng?.toFixed(4) || '--'}</p>
-            <p class="text-rato text-xs font-bold">${g.speed_kmh?.toFixed(0) || '0'} km/h</p>
-          </div>
-          <div>
-            <p class="text-gray-500 text-xs">Hardware</p>
-            <p class="text-xs">CPU ${hw.cpu_percent?.toFixed(0) || '0'}% | RAM ${hw.ram_percent?.toFixed(0) || '0'}%</p>
-            <p class="text-xs">${hw.battery_percent != null ? `Bat ${hw.battery_percent.toFixed(0)}%${hw.battery_charging ? ' <i class="fas fa-bolt text-yellow-400"></i>' : ''}` : ''}</p>
-          </div>
-          <div>
-            <p class="text-gray-500 text-xs">Rede</p>
-            <div class="flex flex-wrap gap-2">${links || '<span class="text-gray-500 text-xs">--</span>'}</div>
-          </div>
-        </div>
-      </div>`;
-  }).join('');
-
-  // Update dashboard stats
-  document.getElementById('st-online').textContent = ids.length;
+  // A lista só é refeita quando muda quem está conectado (ou se está ao vivo), não a cada telemetria.
+  const chave = lista.map(s => `${s.id}:${s.is_live ? 1 : 0}`).sort().join();
+  if (chave !== chaveAoVivo) {
+    chaveAoVivo = chave;
+    allStreamers.forEach(s => { s.is_live = s.id in liveStreamers; });
+    if (estadoLista === 'ok') renderStreamers();
+  }
+  atualizarMarcadores();
 }
 
-// --- Utils ---
-function showToast(msg, error = false) {
-  const t = document.getElementById('toast');
-  document.getElementById('toast-icon').className = error ? 'fas fa-exclamation-circle text-red-400' : 'fas fa-check text-green-400';
-  document.getElementById('toast-text').textContent = msg;
-  t.classList.remove('hidden');
-  setTimeout(() => t.classList.add('hidden'), 2500);
+// --- Mapa (só de 768 px para cima; tiles de GET /api/map, OSM se falhar) ---
+let mapa = null;
+let marcadores = {};
+let enquadrado = false;
+
+async function iniciarMapa() {
+  if (mapa || !window.L || !telaComMapa.matches) return;
+  mapa = L.map('mapa', { zoomControl: false }).setView([-23.3, -46.4], 8);
+  mapa.attributionControl.setPrefix(false);
+  $('controles').hidden = $('panel').hidden;
+  let cfg = {};
+  try { const r = await fetch('/api/map'); if (r.ok) cfg = await r.json(); } catch {}
+  const propria = typeof cfg.tile_url === 'string' && /^https?:\/\//.test(cfg.tile_url);
+  L.tileLayer(propria ? cfg.tile_url : OSM, {
+    maxZoom: 19,
+    attribution: propria && cfg.attribution ? cfg.attribution : OSM_ATTR,
+  }).addTo(mapa);
+  mapa.on('moveend', atualizarMarcadores); // zoom aproxima ou afasta as etiquetas: refaz o teste de colisão
+  atualizarMarcadores();
 }
+telaComMapa.addEventListener('change', () => { if (mapa) mapa.invalidateSize(); else iniciarMapa(); });
+
+function posicaoPublica(s) {
+  const g = s.gps;
+  return s.is_live && s.location_public !== false && g && Number.isFinite(g.lat) && Number.isFinite(g.lng)
+    && !(g.lat === 0 && g.lng === 0);
+}
+
+function htmlMarcador(s, esq) {
+  const g = s.gps;
+  return `<div class="marcador${esq ? ' esq' : ''}" style="--cor:${safeColor(s.color)}">`
+    + `<svg class="marcador-pino" viewBox="0 0 32 32" style="transform:rotate(${(Number(g.heading) || 0) - 90}deg)" aria-hidden="true"><use href="${ICONES}#pino-rato"/></svg>`
+    + `<span class="marcador-etiqueta"><span class="marcador-ponto"></span><span class="marcador-nome">${esc(s.name)}</span>`
+    + `<span class="num">${fmtNum.format(Math.round(Number(g.speed_kmh) || 0))}</span></span></div>`;
+}
+
+// Margens do mapa que os painéis cobrem, para enquadrar e virar a etiqueta antes de sumir embaixo deles.
+function areaLivre() {
+  const esq = $('panel').hidden ? 0 : $('tab-streamers').getBoundingClientRect().right;
+  const dir = telaLarga.matches && !$('panel').hidden ? innerWidth - $('tab-monitor').getBoundingClientRect().left : 0;
+  return { esq, dir };
+}
+
+function atualizarMarcadores() {
+  if (!mapa) return;
+  const vistos = new Set();
+  const { esq, dir } = areaLivre();
+  for (const s of Object.values(liveStreamers)) {
+    if (!posicaoPublica(s)) continue;
+    vistos.add(s.id);
+    const pos = [s.gps.lat, s.gps.lng];
+    // etiqueta vai para o lado com mais espaço livre quando não cabe à direita
+    const x = mapa.latLngToContainerPoint(pos).x;
+    const direita = innerWidth - dir - x;
+    const icon = L.divIcon({ className: 'marcador-wrap', iconSize: [0, 0], iconAnchor: [0, 0],
+      html: htmlMarcador(s, direita < 240 && x - esq > direita) });
+    if (marcadores[s.id]) marcadores[s.id].setLatLng(pos).setIcon(icon);
+    else marcadores[s.id] = L.marker(pos, { icon, keyboard: false, interactive: false }).addTo(mapa);
+  }
+  for (const id of Object.keys(marcadores)) {
+    if (!vistos.has(id)) { mapa.removeLayer(marcadores[id]); delete marcadores[id]; }
+  }
+  RatoUI.separarEtiquetas($('mapa'), { esq });  // a mesma do público; não vira etiqueta para baixo do painel Streamers
+  if (!enquadrado && vistos.size && !$('panel').hidden) { enquadrado = true; enquadrar(); }
+}
+
+function enquadrar() {
+  const pontos = Object.values(marcadores).map(m => m.getLatLng());
+  if (!mapa || !pontos.length) return;
+  const { esq, dir } = areaLivre();
+  mapa.fitBounds(L.latLngBounds(pontos), { maxZoom: 13, paddingTopLeft: [esq + 48, 120], paddingBottomRight: [dir + 72, 72] });
+}
+
+$('controles').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mapa]');
+  if (!b || !mapa) return;
+  if (b.dataset.mapa === 'mais') mapa.zoomIn();
+  else if (b.dataset.mapa === 'menos') mapa.zoomOut();
+  else enquadrar();
+});
 </script>
 </body>
 </html>

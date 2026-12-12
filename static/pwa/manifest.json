@@ -1,24 +1,33 @@
 {
-  "name": "RatoNet GPS Tracker",
+  "id": "/pwa/",
+  "name": "RatoNet GPS",
   "short_name": "RatoNet GPS",
-  "description": "Rastreador GPS para streamers IRL",
+  "description": "Envia a posição do streamer IRL ao RatoNet durante a transmissão.",
+  "lang": "pt-BR",
   "start_url": "/pwa/",
+  "scope": "/pwa/",
   "display": "standalone",
-  "background_color": "#0f0f0f",
-  "theme_color": "#ff6600",
   "orientation": "portrait",
+  "background_color": "#120F0C",
+  "theme_color": "#120F0C",
   "icons": [
     {
-      "src": "/static/pwa/icon-192.svg",
+      "src": "/static/brand/icon-192.png",
       "sizes": "192x192",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/static/pwa/icon-512.svg",
+      "src": "/static/brand/icon-512.png",
       "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/brand/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

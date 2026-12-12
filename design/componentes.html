@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<title>RatoNet · componentes da base</title>
+<meta name="description" content="Galeria dos componentes da base compartilhada da RatoNet (direção B, vidro quente).">
+<!-- Abra servindo a raiz do repositório (python3 -m http.server) e acesse /design/componentes.html:
+     o sprite de ícones em <use> não carrega por file://. Usa só a base: tokens, base, ui.js, ícones, fontes e Leaflet locais. -->
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-next-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<style>
+/* layout só da galeria (tokens da base, nenhuma cor nova) */
+.g-mapa { position: fixed; inset: 0; z-index: var(--z-mapa); }
+.g-pagina { position: relative; padding: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-24)) 0 var(--e-32); pointer-events: none; }
+.g-pagina > * { pointer-events: auto; }
+.g-intro { gap: var(--e-8); }
+.g-intro p { color: var(--texto-2); max-width: 62ch; }
+.g-grade { display: grid; gap: var(--e-16); grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+.g-sec { grid-column: span 12; padding: var(--e-24); display: grid; gap: var(--e-20); align-content: start; min-width: 0; }
+@media (min-width: 1024px) { .g-6 { grid-column: span 6; } .g-7 { grid-column: span 7; } .g-5 { grid-column: span 5; } .g-4 { grid-column: span 4; } .g-8 { grid-column: span 8; } }
+.g-sec > header { display: grid; gap: var(--e-4); }
+.g-sec > header p { font-size: var(--texto-14); color: var(--texto-3); }
+code { font-family: var(--fonte-numero); font-size: var(--texto-14); color: var(--texto-2); overflow-wrap: anywhere; }
+.g-linha { display: flex; flex-wrap: wrap; gap: var(--e-12); align-items: center; }
+.g-estados { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--e-16); }
+.g-estado { display: grid; gap: var(--e-8); justify-items: start; align-content: start; }
+.g-estado > small { color: var(--texto-3); }
+@media (min-width: 768px) { .g-largo { grid-column: span 2; } }
+.g-campos { display: grid; gap: var(--e-20); grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.g-cores { display: grid; gap: var(--e-8); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.g-cor { display: grid; grid-template-columns: 40px 1fr; gap: var(--e-12); align-items: center; font-size: var(--texto-14); }
+.g-cor i { width: 40px; height: 40px; border-radius: var(--raio-linha); background: var(--c); box-shadow: inset 0 0 0 1px var(--linha); }
+.g-cor b { display: block; }
+.g-tipos { display: grid; gap: var(--e-12); }
+.g-tipos > div { display: grid; grid-template-columns: 56px 1fr; gap: var(--e-16); align-items: baseline; min-width: 0; }
+.g-tipos small { color: var(--texto-3); }
+.g-icones { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: var(--e-8); }
+.g-icones figure { display: grid; justify-items: center; gap: var(--e-8); padding: var(--e-12) var(--e-4); border-radius: var(--raio-linha);
+  background: var(--preenchimento); font-size: var(--texto-14); color: var(--texto-2); text-align: center; }
+.g-icones figcaption { font-family: var(--fonte-numero); font-size: var(--texto-14); overflow-wrap: break-word; }
+.g-icones .ico { --ico: 24px; color: var(--texto); }
+.g-tele { display: grid; gap: var(--e-16); }
+.g-tele-topo { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--e-12); align-items: start; }
+.g-tele-topo h3 { font-size: var(--texto-24); overflow-wrap: anywhere; }
+.g-tele-vel { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--e-12); flex-wrap: wrap; }
+.g-tele-vel p { font-size: var(--texto-14); color: var(--texto-2); text-align: right; }
+.g-links { display: grid; }
+.g-links li { display: grid; grid-template-columns: 10px minmax(0, 1fr) 7ch 6ch; gap: var(--e-12); align-items: center;
+  padding: var(--e-8) 0; font-size: var(--texto-14); border-bottom: 1px solid var(--linha-fraca); }
+.g-links li:last-child { border-bottom: 0; }
+.g-links li > :nth-child(n+3) { text-align: right; }
+.g-links .off { color: var(--texto-3); }
+.g-video { position: relative; min-height: 340px; padding: var(--e-16); border-radius: var(--raio-linha); overflow: hidden;
+  display: flex; flex-direction: column-reverse; justify-content: space-between; gap: var(--e-16); background: var(--superficie); }
+.g-video::before { content: ""; position: absolute; inset: 0 0 48% 0; background: var(--cor-claro); opacity: .75; }   /* céu claro: pior caso de contraste */
+.g-video .placa { position: relative; }
+.g-placa-vel { align-self: flex-start; display: grid; grid-template-columns: auto auto; gap: var(--e-4) var(--e-20); align-items: end; }
+.g-placa-vel .placa-meta { grid-column: 1 / -1; display: flex; gap: var(--e-16); margin-top: var(--e-4); }
+.g-placa-saude { align-self: flex-end; width: min(340px, 100%); display: grid; gap: var(--e-12); }
+.g-placa-saude .g-topo { display: flex; justify-content: space-between; align-items: baseline; gap: var(--e-12); }
+.g-placa-saude .placa-titulo { font-size: var(--texto-24); }
+.g-rumo { display: grid; justify-items: center; gap: var(--e-4); }
+.g-rumo svg { width: 36px; height: 36px; color: var(--cor-principal); transform-origin: 37.5% 57%; }
+.g-rumo b { font: 700 var(--texto-24)/1 var(--fonte-titulo); }
+.g-claro { padding: var(--e-24); border-radius: var(--raio-painel); background: var(--fundo); color: var(--texto); display: grid; gap: var(--e-16); }
+.g-toasts { display: grid; gap: var(--e-8); justify-items: start; }
+.g-toasts .toast { position: static; }
+.g-folha-demo { min-height: 320px; }
+.g-mapa-legenda { font-size: var(--texto-14); color: var(--texto-3); }
+.g-controles { position: fixed; right: var(--e-16); bottom: var(--e-32); z-index: var(--z-painel); }
+@media (max-width: 767px) {
+  .g-sec { padding: var(--e-20) var(--e-16); }
+  /* a folha cobre o pé da tela: controles no alto à direita (num html[data-app] a base leva a atribuição ao alto à esquerda) */
+  /* na galeria eles rolam com a página (absolute) e o conteúdo começa abaixo deles, para não cobrirem texto */
+  .g-controles { position: absolute; top: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-8)); right: var(--e-12); bottom: auto; }
+  .g-pagina { padding-top: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-8) + 3 * var(--toque) + var(--e-32)); }
+}
+</style>
+</head>
+<body>
+<a class="pular" href="#conteudo">Pular para os componentes</a>
+
+<div class="g-mapa mapa" id="mapa" role="application" aria-label="Mapa de exemplo com dois marcadores"></div>
+
+<header class="topo">
+  <div class="topo-esq">
+    <a class="marca" href="#conteudo" aria-label="RatoNet, componentes">
+      <svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span>
+    </a>
+    <span class="topo-divisor" aria-hidden="true"></span>
+    <span class="legenda texto-2 esconder-celular">Componentes</span>
+  </div>
+  <div class="segmentado" data-segmentado role="group" aria-label="Modo de visualização">
+    <button type="button" data-valor="mapa" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mapa"/></svg><span>Mapa</span></button>
+    <button type="button" data-valor="eyerat" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-grade"/></svg><span translate="no">eyeRat</span></button>
+    <button type="button" data-valor="split" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-dividir"/></svg><span>Split</span></button>
+  </div>
+  <div class="topo-dir esconder-celular">
+    <span class="g-linha" style="gap: var(--e-8)"><span class="ponto-vivo" aria-hidden="true"></span>Tempo real</span>
+    <span class="num" style="color: var(--texto)" id="relogio">--:-- BRT</span>
+  </div>
+</header>
+
+<main class="g-pagina" id="conteudo">
+  <div class="conteudo">
+    <div class="g-grade">
+      <section class="g-sec vidro g-intro">
+        <h1>Base compartilhada</h1>
+        <p>Tudo o que as páginas usam: tokens, componentes e estados. O mapa de fundo é o OpenStreetMap padrão escurecido pelo filtro da base. Dados de exemplo.</p>
+      </section>
+
+      <!-- ===== marca e tipografia ===== -->
+      <section class="g-sec vidro g-7" aria-labelledby="t-tipo">
+        <header><h2 id="t-tipo">Marca e tipografia</h2><p><code>.marca</code>, <code>.display</code>, <code>h1</code> a <code>h3</code>, <code>.legenda</code>, <code>.num</code></p></header>
+        <div class="g-linha" style="gap: var(--e-24)">
+          <span class="marca" style="font-size: var(--texto-48)"><svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></span>
+          <span class="marca"><svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></span>
+          <svg class="marca-simbolo" style="width: 32px; height: 32px; color: var(--cor-principal)" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+          <svg class="marca-simbolo" style="width: 16px; height: 16px; color: var(--cor-principal)" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+        </div>
+        <div class="g-tipos">
+          <div><small class="num">48</small><span class="display">Lives IRL no ar</span></div>
+          <div><small class="num">32</small><h3 class="h1">Ao vivo agora</h3></div>
+          <div><small class="num">24</small><span class="h2">Saúde do vídeo</span></div>
+          <div><small class="num">18</small><span class="h3">Conexões</span></div>
+          <div><small class="num">16</small><span>Texto em Atkinson Hyperlegible Next, feito para ler rápido no celular e no sol.</span></div>
+          <div><small class="num">14</small><span class="legenda texto-2">Legenda e rótulo técnico, nunca menor que isto.</span></div>
+          <div><small class="num">64</small><span class="numero-grande"><span class="num">9999</span><span class="unidade">km/h</span></span></div>
+        </div>
+      </section>
+
+      <!-- ===== cores ===== -->
+      <section class="g-sec vidro g-5" aria-labelledby="t-cor">
+        <header><h2 id="t-cor">Cores</h2><p>60/30/10. Só em <code>tokens.css</code>; páginas usam <code>var(--cor-*)</code> e os papéis.</p></header>
+        <div class="g-cores">
+          <div class="g-cor"><i style="--c: var(--cor-quase-preto)"></i><span><b>quase-preto</b><code>#120F0C</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-escuro)"></i><span><b>escuro</b><code>#572600</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-principal)"></i><span><b>principal</b><code>#FF7100</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-claro)"></i><span><b>claro</b><code>#FFC99E</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-quase-branco)"></i><span><b>quase-branco</b><code>#FAF6F2</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-principal-texto)"></i><span><b>principal-texto</b><code>#BA5200</code></span></div>
+          <div class="g-cor"><i style="--c: var(--cor-destaque)"></i><span><b>destaque</b><code>#2400F2</code></span></div>
+        </div>
+      </section>
+
+      <!-- ===== botões ===== -->
+      <section class="g-sec vidro" aria-labelledby="t-botao">
+        <header><h2 id="t-botao">Botões</h2><p><code>.botao</code> + <code>.botao-primario</code> (um por tela), <code>.botao-secundario</code>, <code>.botao-terciario</code>, <code>.botao-destrutivo</code>, <code>.botao-icone</code>; <code>.botao-gigante</code> para o carro. Toque em 0,97.</p></header>
+        <div class="g-estados">
+          <div class="g-estado"><small>padrão</small><button type="button" class="botao botao-primario">Copiar chave</button></div>
+          <div class="g-estado"><small>hover</small><button type="button" class="botao botao-primario" data-forcar="hover">Copiar chave</button></div>
+          <div class="g-estado"><small>foco</small><button type="button" class="botao botao-primario" data-forcar="focus-visible">Copiar chave</button></div>
+          <div class="g-estado"><small>desabilitado</small><button type="button" class="botao botao-primario" disabled>Copiar chave</button></div>
+          <div class="g-estado"><small>enviando</small><button type="button" class="botao botao-primario" aria-busy="true">Salvando…</button></div>
+        </div>
+        <div class="g-estados">
+          <div class="g-estado"><small>secundário</small><button type="button" class="botao botao-secundario"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-atualizar"/></svg>Gerar nova chave</button></div>
+          <div class="g-estado"><small>hover</small><button type="button" class="botao botao-secundario" data-forcar="hover">Gerar nova chave</button></div>
+          <div class="g-estado"><small>foco</small><button type="button" class="botao botao-secundario" data-forcar="focus-visible">Gerar nova chave</button></div>
+          <div class="g-estado"><small>desabilitado</small><button type="button" class="botao botao-secundario" disabled>Gerar nova chave</button></div>
+          <div class="g-estado"><small>terciário</small><button type="button" class="botao botao-terciario">Cancelar</button></div>
+        </div>
+        <div class="g-estados">
+          <div class="g-estado"><small>destrutivo</small><button type="button" class="botao botao-destrutivo"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-lixeira"/></svg>Excluir conta</button></div>
+          <div class="g-estado"><small>hover</small><button type="button" class="botao botao-destrutivo" data-forcar="hover">Excluir conta</button></div>
+          <div class="g-estado"><small>desabilitado</small><button type="button" class="botao botao-destrutivo" disabled>Excluir conta</button></div>
+          <div class="g-estado g-largo"><small>gigante (carro)</small><button type="button" class="botao botao-primario botao-largo botao-gigante"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-play"/></svg>Compartilhar posição</button></div>
+        </div>
+        <div class="g-estados">
+          <div class="g-estado"><small>ícone</small><span class="g-linha" style="gap: var(--e-8)">
+            <button type="button" class="botao botao-icone" aria-label="Aproximar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mais"/></svg></button>
+            <button type="button" class="botao botao-icone" aria-label="Afastar" data-forcar="hover"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-menos"/></svg></button>
+            <button type="button" class="botao botao-icone" aria-label="Centralizar" data-forcar="focus-visible"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-localizar"/></svg></button>
+            <button type="button" class="botao botao-icone" aria-label="Apagar" disabled><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-lixeira"/></svg></button>
+          </span></div>
+          <div class="g-estado"><small>link de saída</small><a class="botao botao-secundario" href="https://github.com/Captando/RatoNet" target="_blank" rel="noopener noreferrer">Código no GitHub<svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-externo"/></svg></a></div>
+          <div class="g-estado g-largo"><small>texto longo</small><button type="button" class="botao botao-secundario botao-largo">Desconectar todas as sessões do streamer em todos os aparelhos</button></div>
+        </div>
+      </section>
+
+      <!-- ===== campos ===== -->
+      <section class="g-sec vidro" aria-labelledby="t-campo">
+        <header><h2 id="t-campo">Campos</h2><p><code>.campo</code> com <code>label</code>, <code>.entrada</code> (16 px), <code>.campo-ajuda</code>, <code>.campo-erro</code> e <code>aria-invalid</code>. Segredo com <code>data-segredo</code>; copiar com <code>data-copiar-de</code>.</p></header>
+        <div class="g-campos">
+          <div class="campo">
+            <label for="c-nome">Nome na live</label>
+            <input class="entrada" id="c-nome" name="nome" autocomplete="nickname" placeholder="Ex.: Rato da Estrada…">
+            <p class="campo-ajuda">Aparece no mapa e na lista.</p>
+          </div>
+          <div class="campo">
+            <label for="c-hover">Hover</label>
+            <input class="entrada" id="c-hover" value="Streamer A" data-forcar="hover" autocomplete="off">
+          </div>
+          <div class="campo">
+            <label for="c-foco">Foco</label>
+            <input class="entrada" id="c-foco" value="Streamer A" data-forcar="focus-visible" autocomplete="off">
+          </div>
+          <div class="campo">
+            <label for="c-email">E-mail</label>
+            <input class="entrada" id="c-email" type="email" name="email" autocomplete="email" spellcheck="false" value="rato@" aria-invalid="true" aria-describedby="c-email-erro">
+            <p class="campo-erro" id="c-email-erro"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-alerta"/></svg>E-mail incompleto. Confira o que vem depois do @.</p>
+          </div>
+          <div class="campo">
+            <label for="c-off">Desabilitado</label>
+            <input class="entrada" id="c-off" value="Sem permissão" disabled>
+          </div>
+          <div class="campo">
+            <label for="c-ro">Somente leitura</label>
+            <input class="entrada num" id="c-ro" value="srt://ratonet.local:9000" readonly>
+          </div>
+          <div class="campo">
+            <label for="c-chave">Chave da live</label>
+            <div class="campo-acao">
+              <div class="campo-segredo">
+                <input class="entrada num" id="c-chave" type="password" value="rn_live_7Hq2xK9pLm4vT8wZ" readonly autocomplete="off" spellcheck="false">
+                <button type="button" class="botao botao-icone" data-segredo="c-chave" data-nome="chave" aria-pressed="false" aria-label="Mostrar chave">
+                  <svg class="ico ico-mostrar" aria-hidden="true"><use href="/static/icons/icons.svg#i-olho"/></svg>
+                  <svg class="ico ico-ocultar" aria-hidden="true"><use href="/static/icons/icons.svg#i-olho-fechado"/></svg>
+                </button>
+              </div>
+              <button type="button" class="botao botao-secundario" data-copiar-de="#c-chave" data-copiado="Copiada"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-copiar"/></svg><span class="rotulo">Copiar</span></button>
+            </div>
+            <p class="campo-ajuda">Não mostre a chave na live.</p>
+          </div>
+          <div class="campo">
+            <label for="c-tipo">Tipo de conexão</label>
+            <div class="selecao"><select class="entrada" id="c-tipo" name="tipo"><option>4G</option><option>5G</option><option>Wi-Fi</option><option>Starlink</option><option>Cabo</option></select></div>
+          </div>
+          <div class="campo">
+            <label for="c-nota">Observação</label>
+            <textarea class="entrada" id="c-nota" name="nota" placeholder="Ex.: chip reserva na mochila…"></textarea>
+          </div>
+          <div class="campo">
+            <span class="rotulo">Toggle</span>
+            <label class="toggle"><input type="checkbox" role="switch" checked> Mostrar localização no mapa</label>
+            <label class="toggle"><input type="checkbox" role="switch"> Ocultar velocidade</label>
+            <label class="toggle"><input type="checkbox" role="switch" data-forcar="focus-visible"> Foco</label>
+            <label class="toggle"><input type="checkbox" role="switch" disabled> Desabilitado</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== segmentado, selos, medidores ===== -->
+      <section class="g-sec vidro g-6" aria-labelledby="t-seg">
+        <header><h2 id="t-seg">Segmentado e selos</h2><p><code>[data-segmentado]</code>: o indicador anda em mola. Selos: <code>.selo-vivo</code>, <code>.selo-off</code>, <code>.selo-instavel</code>, <code>.selo-critico</code>.</p></header>
+        <div class="segmentado" data-segmentado role="group" aria-label="Exemplo de segmentado">
+          <button type="button" data-valor="mapa" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mapa"/></svg><span>Mapa</span></button>
+          <button type="button" data-valor="eyerat" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-grade"/></svg><span translate="no">eyeRat</span></button>
+          <button type="button" data-valor="split" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-dividir"/></svg><span>Split</span></button>
+        </div>
+        <div class="g-linha">
+          <span class="selo selo-vivo">Ao vivo</span>
+          <span class="selo selo-off">Offline</span>
+          <span class="selo selo-instavel"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-alerta"/></svg>Instável</span>
+          <span class="selo selo-critico">Crítico</span>
+          <span class="selo">Sem dados</span>
+        </div>
+      </section>
+
+      <section class="g-sec vidro g-6" aria-labelledby="t-med">
+        <header><h2 id="t-med">Saúde e conexões</h2><p><code>.medidor</code> com <code>--valor</code> (20 tracinhos), <code>.barra-mini</code>, <code>.barra-links</code> com <code>.tom-1</code> a <code>.tom-4</code>.</p></header>
+        <div class="bloco" style="border-top: 0; padding-top: 0">
+          <h3 class="bloco-titulo">Estável <span class="num">5,8 Mbps</span></h3>
+          <div class="medidor" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="94" style="--valor: 94"></div>
+          <h3 class="bloco-titulo">Instável <span class="num">2,4 Mbps</span></h3>
+          <div class="medidor" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="61" style="--valor: 61"></div>
+          <h3 class="bloco-titulo">Sem dados <span>–</span></h3>
+          <div class="medidor" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="--valor: 0"></div>
+        </div>
+        <div class="bloco">
+          <h3 class="bloco-titulo">Conexões <span>3 de 4 ativas</span></h3>
+          <div class="barra-links" aria-hidden="true"><i class="tom-1" style="flex: 12"></i><i class="tom-2" style="flex: 8"></i><i class="tom-3" style="flex: 22"></i></div>
+          <ul class="g-links" role="list">
+            <li><span class="amostra tom-1"></span><span>4G · usb0</span><span><span class="num">48</span> ms</span><span><span class="num">0</span>%</span></li>
+            <li><span class="amostra tom-2"></span><span>4G · usb1</span><span><span class="num">71</span> ms</span><span><span class="num">0,4</span>%</span></li>
+            <li><span class="amostra tom-3"></span><span>Starlink · eth0</span><span><span class="num">38</span> ms</span><span><span class="num">0,2</span>%</span></li>
+            <li class="off"><span class="amostra off"></span><span>Wi-Fi · wlan0</span><span style="grid-column: 3 / -1">desconectado</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===== lista ===== -->
+      <section class="g-sec vidro g-5" aria-labelledby="t-lista">
+        <header><h2 id="t-lista">Lista de streamers</h2><p><code>.linha</code> (botão) com <code>.avatar</code>, <code>.linha-titulo</code>, <code>.linha-meta</code>, <code>.linha-sub</code>, <code>.linha-lado</code>. Ativa com <code>aria-pressed="true"</code>.</p></header>
+        <ul class="lista" role="list">
+          <li><button type="button" class="linha" aria-pressed="true">
+            <span class="avatar" style="--cor: #FF7100; --cor-texto: var(--cor-quase-preto)" aria-hidden="true">SA</span>
+            <span class="linha-txt"><span class="linha-titulo">Streamer A</span>
+              <span class="linha-meta"><span class="selo selo-vivo">Ao vivo</span><span><span class="num">87</span> km/h</span></span>
+              <span class="linha-sub"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-pino"/></svg><span>Miracatu, SP</span></span></span>
+            <span class="linha-lado"><span class="sr">Saúde do vídeo: </span><span class="num">94</span><span class="sr"> de 100</span><span class="barra-mini" style="--valor: 94"></span></span>
+          </button></li>
+          <li><button type="button" class="linha" aria-pressed="false" data-forcar="hover">
+            <span class="avatar" style="--cor: #FFC99E; --cor-texto: var(--cor-quase-preto)" aria-hidden="true">SB</span>
+            <span class="linha-txt"><span class="linha-titulo">Streamer B · Expedição Litoral Norte de Bicicleta com Três Chips e um Starlink</span>
+              <span class="linha-meta"><span class="selo selo-vivo">Ao vivo</span><span class="selo selo-instavel">Instável</span><span><span class="num">9999</span> km/h</span></span>
+              <span class="linha-sub"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-pino"/></svg><span>Rodovia Rio-Santos, Ubatuba, São Paulo, Brasil</span></span></span>
+            <span class="linha-lado"><span class="sr">Saúde do vídeo: </span><span class="num">61</span><span class="sr"> de 100</span><span class="barra-mini" style="--valor: 61"></span></span>
+          </button></li>
+          <li><button type="button" class="linha" aria-pressed="false">
+            <span class="avatar" style="--cor: #2400F2; --cor-texto: var(--cor-quase-branco)" aria-hidden="true">SC</span>
+            <span class="linha-txt"><span class="linha-titulo">Streamer C</span>
+              <span class="linha-meta"><span class="selo selo-off">Offline</span></span>
+              <span class="linha-sub"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-pino-off"/></svg><span>Sem posição pública</span></span></span>
+            <span class="linha-lado"><span class="sr">Sem dados de saúde</span><span class="num" aria-hidden="true">–</span><span class="barra-mini"></span></span>
+          </button></li>
+        </ul>
+      </section>
+
+      <!-- ===== telemetria (números enormes) ===== -->
+      <section class="g-sec vidro g-7" aria-labelledby="t-tele">
+        <header><h2 id="t-tele">Telemetria</h2><p><code>.numero-grande</code>, <code>.bloco</code>, <code>.bloco-titulo</code>, <code>.dados</code>. Teste com número enorme.</p></header>
+        <div class="g-tele" style="max-width: var(--coluna-telemetria)">
+          <div class="g-tele-topo">
+            <span class="avatar grande" style="--cor: #FFC99E; --cor-texto: var(--cor-quase-preto)" aria-hidden="true">SB</span>
+            <div><h3>Streamer B · Expedição Litoral Norte de Bicicleta</h3>
+              <p class="g-linha" style="gap: var(--e-8); margin-top: var(--e-8)"><span class="selo selo-vivo">Ao vivo</span><span class="legenda texto-2">vídeo instável</span></p></div>
+          </div>
+          <div class="bloco">
+            <div class="g-tele-vel">
+              <p class="numero-grande"><span class="num">9999</span><span class="unidade">km/h</span></p>
+              <p><b>NE</b> <span class="num">62</span>° · alt. <span class="num">12</span> m</p>
+            </div>
+          </div>
+          <div class="bloco">
+            <h3 class="bloco-titulo">Saúde do vídeo <span class="num">2,4 Mbps</span></h3>
+            <div class="g-linha" style="justify-content: space-between">
+              <span class="h3 g-linha" style="gap: var(--e-8)"><svg class="ico" style="color: var(--cor-principal)" aria-hidden="true"><use href="/static/icons/icons.svg#i-alerta"/></svg>Instável</span>
+              <span class="numero-grande medio"><span class="num">61</span><span class="unidade">/ 100</span></span>
+            </div>
+            <div class="medidor" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="61" style="--valor: 61"></div>
+          </div>
+          <div class="bloco">
+            <h3 class="bloco-titulo">Aparelho</h3>
+            <dl class="dados">
+              <div><dt>Bateria</dt><dd>carregando · <span class="num">72</span>%</dd></div>
+              <div><dt>CPU</dt><dd><span class="num">41</span>%</dd></div>
+              <div><dt>Temperatura</dt><dd><span class="num">63</span> °C</dd></div>
+              <div><dt>GPS</dt><dd>3D · <span class="num">9</span> satélites</dd></div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== vazio, toast, folha ===== -->
+      <section class="g-sec vidro g-4" aria-labelledby="t-vazio">
+        <header><h2 id="t-vazio">Estado vazio</h2><p><code>.vazio</code> com <code>.vazio-simbolo</code>.</p></header>
+        <div class="vazio">
+          <svg class="vazio-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+          <h3>Ninguém ao vivo agora</h3>
+          <p>Quando um streamer ligar o RatoNet, ele aparece aqui e no mapa, com velocidade, sinal e saúde do vídeo.</p>
+        </div>
+      </section>
+
+      <section class="g-sec vidro g-4" aria-labelledby="t-toast">
+        <header><h2 id="t-toast">Toast</h2><p><code>RatoUI.toast(texto, { tipo })</code>. Entra e sai pelo topo.</p></header>
+        <div class="g-toasts" aria-hidden="true">
+          <div class="toast"><svg class="ico"><use href="/static/icons/icons.svg#i-check"/></svg><span>Chave copiada</span></div>
+          <div class="toast"><svg class="ico"><use href="/static/icons/icons.svg#i-alerta"/></svg><span>Sinal perdido no link usb1</span></div>
+          <div class="toast"><span>Mapa atualizado</span></div>
+        </div>
+        <div class="g-linha">
+          <button type="button" class="botao botao-secundario" id="b-toast">Mostrar toast</button>
+          <button type="button" class="botao botao-terciario" id="b-toast-erro">Toast de erro</button>
+        </div>
+      </section>
+
+      <section class="g-sec vidro g-4" aria-labelledby="t-dialogo">
+        <header><h2 id="t-dialogo">Diálogo</h2><p><code>&lt;dialog class="dialogo"&gt;</code> com <code>showModal()</code>: foco no primeiro controle, Esc fecha, ação destrutiva em <code>.botao-destrutivo</code>. Toast com o diálogo aberto vai para dentro dele.</p></header>
+        <div class="g-linha"><button type="button" class="botao botao-secundario" id="b-dialogo">Abrir diálogo</button></div>
+      </section>
+
+      <section class="g-sec vidro g-4 folha g-folha-demo" data-folha data-alturas="0,45%,100%" data-nivel="0" id="folha-demo" aria-labelledby="t-folha">
+        <header class="folha-cabeca">
+          <button type="button" class="folha-alca" aria-label="Expandir ou recolher a folha"></button>
+          <div class="g-linha" style="justify-content: space-between">
+            <h2 id="t-folha">Folha inferior</h2>
+            <button type="button" class="botao botao-icone" id="b-folha-fechar" aria-label="Fechar folha"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-x"/></svg></button>
+          </div>
+          <p class="legenda texto-3"><code>[data-folha]</code>: no celular, 3 alturas (<code>data-alturas</code>), segue o dedo e escolhe a altura pelo impulso. No computador, vira painel.</p>
+        </header>
+        <div class="folha-corpo">
+          <dl class="dados">
+            <div><dt>Altura 1</dt><dd>fechada (0)</dd></div>
+            <div><dt>Altura 2</dt><dd><span class="num">45</span>% da tela</dd></div>
+            <div><dt>Altura 3</dt><dd>tela toda</dd></div>
+            <div><dt>Teclado</dt><dd>alça: setas ↑ e ↓</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="g-sec vidro g-8" aria-labelledby="t-placa">
+        <header><h2 id="t-placa">Placa de overlay (OBS)</h2><p><code>.placa</code>: quase-preto a 85%, sem vidro (o OBS não desfoca o vídeo). Frame simulado com céu claro, o pior caso.</p></header>
+        <div class="g-video">
+          <section class="placa g-placa-vel" aria-label="Velocidade">
+            <p class="numero-grande" style="gap: var(--e-8)"><span class="placa-numero">87</span><span class="placa-unidade">km/h</span></p>
+            <div class="g-rumo"><svg viewBox="0 0 32 32" style="transform: rotate(124deg)" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><b>SO</b></div>
+            <p class="placa-meta"><span><span class="num">214</span>°</span><span>alt. <span class="num">38</span> m</span></p>
+          </section>
+          <section class="placa g-placa-saude" aria-label="Saúde da transmissão">
+            <div class="g-topo"><b class="placa-titulo">Vídeo estável</b><span class="placa-meta"><span class="placa-numero medio">94</span> / 100</span></div>
+            <div class="medidor grande" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="94" style="--valor: 94"></div>
+            <div class="g-linha" style="gap: var(--e-8); align-items: baseline"><span class="placa-numero medio">5,8</span><span class="placa-meta">Mbps · 3 de 3 conexões</span></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="g-sec vidro g-4" aria-labelledby="t-claro">
+        <header><h2 id="t-claro">Modo claro</h2><p><code>data-tema="claro"</code> para páginas de texto.</p></header>
+        <div class="g-claro" data-tema="claro">
+          <p>Texto em quase-preto. <a href="#t-claro">Link em principal-texto</a>.</p>
+          <div class="g-linha"><button type="button" class="botao botao-primario">Salvar</button><button type="button" class="botao botao-secundario">Voltar</button></div>
+          <div class="campo"><label for="c-claro">Campo</label><input class="entrada" id="c-claro" placeholder="Ex.: Rato da Estrada…" autocomplete="off"></div>
+          <div class="g-linha"><span class="selo selo-vivo">Ao vivo</span><span class="selo selo-off">Offline</span><span class="selo selo-instavel">Instável</span></div>
+          <label class="toggle"><input type="checkbox" role="switch" checked> Ligado</label>
+        </div>
+      </section>
+
+      <section class="g-sec vidro" aria-labelledby="t-ico">
+        <header><h2 id="t-ico">Ícones</h2><p><code>&lt;svg class="ico" aria-hidden="true"&gt;&lt;use href="/static/icons/icons.svg#i-nome"/&gt;&lt;/svg&gt;</code>. Traço do Lucide (ISC); tamanho em <code>--ico</code>.</p></header>
+        <div class="g-icones" id="icones"></div>
+      </section>
+
+    </div>
+  </div>
+</main>
+
+<dialog class="dialogo" id="dialogo-demo" aria-labelledby="dlg-demo-t" aria-describedby="dlg-demo-d">
+  <form method="dialog">
+    <h2 class="h3" id="dlg-demo-t">Excluir a sua conta?</h2>
+    <p id="dlg-demo-d">Perfil, keys e destinos são apagados, e a live cai. Não dá para desfazer.</p>
+    <div class="campo"><label for="dlg-demo-nome">Para confirmar, digite <b>Streamer A</b></label><input class="entrada" id="dlg-demo-nome" autocomplete="off" spellcheck="false"></div>
+    <div class="dialogo-acoes">
+      <button type="button" class="botao botao-terciario" id="b-dialogo-toast">Testar toast</button>
+      <button type="submit" value="nao" class="botao botao-secundario">Cancelar</button>
+      <button type="submit" value="sim" class="botao botao-destrutivo"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-lixeira"/></svg>Excluir conta</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="controles-mapa vidro g-controles" role="group" aria-label="Controles do mapa">
+  <button type="button" class="botao botao-icone" id="zoom-mais" aria-label="Aproximar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mais"/></svg></button>
+  <button type="button" class="botao botao-icone" id="zoom-menos" aria-label="Afastar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-menos"/></svg></button>
+  <hr>
+  <button type="button" class="botao botao-icone" id="enquadrar" aria-label="Mostrar todos os streamers"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-enquadrar"/></svg></button>
+</div>
+
+<script src="/static/vendor/leaflet-1.9.4/leaflet.js"></script>
+<script src="/static/js/ui.js"></script>
+<script>
+// relógio de Brasília
+const relogio = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+const tic = () => { document.getElementById('relogio').textContent = relogio.format(new Date()) + ' BRT'; };
+tic(); setInterval(tic, 30000);
+
+// ícones do sprite
+const NOMES = ['mapa','grade','dividir','mais','menos','localizar','enquadrar','pino','pino-off','bateria','bateria-carregando','cpu','termometro','sinal','wifi','satelite','rede','link','copiar','olho','olho-fechado','chave','lixeira','sair','check','x','seta','chevron','externo','atualizar','alerta','play','ao-vivo','usuario','escudo'];
+document.getElementById('icones').innerHTML = NOMES.map((n) =>
+  `<figure><svg class="ico" aria-hidden="true"><use href="${RatoUI.ICONES}#i-${n}"/></svg><figcaption>i-${n}</figcaption></figure>`).join('');
+
+// toast
+document.getElementById('b-toast').addEventListener('click', () => RatoUI.toast('Chave copiada', { tipo: 'ok' }));
+document.getElementById('b-toast-erro').addEventListener('click', () => RatoUI.toast('Sinal perdido no link usb1. Tentando de novo…', { tipo: 'erro' }));
+
+// diálogo
+document.getElementById('b-dialogo').addEventListener('click', () => document.getElementById('dialogo-demo').showModal());
+document.getElementById('b-dialogo-toast').addEventListener('click', () => RatoUI.toast('Toast por cima do diálogo', { tipo: 'ok' }));
+if (new URLSearchParams(location.search).has('dialogo')) document.getElementById('dialogo-demo').showModal();
+
+// folha
+const folhaDemo = RatoUI.folha(document.getElementById('folha-demo')); // idempotente: não depende do ligar() do DOMContentLoaded
+document.getElementById('b-folha-fechar').addEventListener('click', () => folhaDemo.ir(0));
+if (new URLSearchParams(location.search).get('folha')) folhaDemo.pular(Number(new URLSearchParams(location.search).get('folha')));
+
+// mapa: OSM padrão escurecido pelo filtro da base
+const mapa = L.map('mapa', { zoomControl: false, attributionControl: true, zoomSnap: 0.25 });
+mapa.attributionControl.setPrefix(false);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(mapa);
+const pontos = [
+  { nome: 'Streamer A', cor: '#FF7100', ll: [-23.96, -46.33], rumo: 214, vel: 87, sel: true },
+  { nome: 'Streamer B · Expedição Litoral Norte', cor: '#FFC99E', ll: [-23.80, -45.40], rumo: 62, vel: 18, sel: false },
+];
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+pontos.forEach((p) => {
+  const html = `<div class="marcador${p.sel ? ' sel' : ''}" style="--cor:${p.cor}">
+    <svg class="marcador-pino" viewBox="0 0 32 32" style="transform:rotate(${p.rumo - 90}deg)" aria-hidden="true"><use href="${RatoUI.ICONES}#pino-rato"/></svg>
+    <span class="marcador-etiqueta"><span class="marcador-ponto"></span><span class="marcador-nome">${esc(p.nome)}</span><span class="num">${p.vel}</span></span></div>`;
+  L.marker(p.ll, { icon: L.divIcon({ className: 'marcador-wrap', html, iconSize: [0, 0], iconAnchor: [0, 0] }), keyboard: false, title: p.nome }).addTo(mapa);
+});
+const enquadrar = () => mapa.fitBounds(L.latLngBounds(pontos.map((p) => p.ll)), { padding: [120, 120], maxZoom: 10, animate: false });
+enquadrar();
+document.getElementById('zoom-mais').addEventListener('click', () => mapa.zoomIn());
+document.getElementById('zoom-menos').addEventListener('click', () => mapa.zoomOut());
+document.getElementById('enquadrar').addEventListener('click', enquadrar);
+</script>
+</body>
+</html>

@@ -1,0 +1,179 @@
+/* RatoNet, tokens finais (direção B, vidro quente). Única fonte de cor, tipo, espaço, raio, sombra e movimento.
+   Contas de cor e contraste: design/marca/MARCA.md. Regras: design/REGRAS.md.
+   Nenhuma página escreve cor solta: tudo sai daqui (var(--...)). */
+:root {
+  color-scheme: dark;
+
+  /* ---------- paleta da marca (nomes do MARCA.md) ---------- */
+  --cor-principal: #FF7100;        /* marca, botão primário, item ativo, marcador */
+  --cor-principal-texto: #BA5200;  /* só texto/ícone pequeno em fundo claro (4,55:1) */
+  --cor-destaque: #2400F2;         /* chamada rara; no escuro só como preenchimento com quase-branco */
+  --cor-claro: #FFC99E;            /* texto secundário no escuro */
+  --cor-escuro: #572600;           /* superfícies e bordas no escuro */
+  --cor-quase-branco: #FAF6F2;     /* texto no escuro */
+  --cor-quase-preto: #120F0C;      /* fundo do produto */
+
+  /* ---------- papéis (modo escuro é o padrão) ---------- */
+  --fundo: var(--cor-quase-preto);
+  --superficie: var(--cor-escuro);
+  --texto: var(--cor-quase-branco);          /* 17,76:1 no fundo */
+  --texto-2: var(--cor-claro);               /* 12,83:1 no fundo */
+  --texto-3: rgb(255 201 158 / .80);         /* claro a 80%: legenda e rótulo; 4,6:1 no pior vidro medido (marcador laranja por baixo) */
+  --link: var(--cor-claro);
+  --acao: var(--cor-principal);
+  --acao-texto: var(--cor-quase-preto);      /* 6,93:1 em cima da principal */
+  --acao-hover: color-mix(in srgb, var(--cor-principal) 80%, var(--cor-quase-branco)); /* mais claro = mais contraste com o texto */
+  --chamada: var(--cor-destaque);
+  --chamada-texto: var(--cor-quase-branco);  /* 8,29:1 */
+  --foco: var(--cor-principal);
+  --erro: var(--cor-principal);              /* erro = borda principal + ícone + palavra; nunca só a cor */
+  --erro-texto: var(--cor-claro);
+
+  /* linhas, preenchimentos e estados sobre vidro */
+  --linha: rgb(255 201 158 / .10);           /* separador de 1 px */
+  --linha-fraca: rgb(255 201 158 / .06);
+  --linha-forte: rgb(255 201 158 / .5);      /* borda de campo: 3:1 no vidro (WCAG 1.4.11) */
+  --linha-hover: rgb(255 201 158 / .40);
+  --preenchimento: rgb(250 246 242 / .06);   /* trilho do segmentado, botão de ícone */
+  --preenchimento-hover: rgb(250 246 242 / .10);
+  --preenchimento-forte: rgb(250 246 242 / .16);
+  --selecionado: rgb(87 38 0 / .55);         /* linha ativa */
+  --anel-selecionado: rgb(255 113 0 / .6);   /* contorno interno do item ativo: cerca de 3:1 no vidro */
+  --campo-fundo: rgb(18 15 12 / .55);
+  --tick-vazio: rgb(250 246 242 / .12);
+  --alca: rgb(255 201 158 / .40);            /* pegador da folha */
+  --selo-off-fundo: rgb(87 38 0 / .9);
+
+  /* tons para dividir conexões (barra de links); nunca a única pista */
+  --tom-1: var(--cor-principal);
+  --tom-2: rgb(255 113 0 / .55);
+  --tom-3: var(--cor-claro);
+  --tom-4: rgb(255 201 158 / .45);
+
+  /* ---------- vidro ---------- */
+  --vidro-veu: rgb(250 246 242 / .08);
+  --vidro-veu-folha: rgb(36 30 26 / .55);    /* folha do celular: superfície maior, vidro mais grosso */
+  --vidro-filtro: blur(24px) saturate(120%) brightness(.68); /* saturate 170% da prévia virava halo laranja sob o texto */
+  --vidro-borda: rgb(255 201 158 / .13);
+  --vidro-solido: var(--cor-quase-preto);    /* opaco: sem backdrop-filter ou prefers-reduced-transparency */
+  --topo-fundo: rgb(18 15 12 / .94);
+  --topo-filtro: blur(20px) saturate(120%);  /* REGRAS: saturate 120%; 160-170% faz halo laranja */
+  --placa-overlay: rgb(18 15 12 / .85);      /* OBS: texto sobre vídeo, sem vidro */
+  --placa-borda: rgb(255 201 158 / .12);
+  --sombra-vidro: inset 0 1px 0 rgb(255 255 255 / .06), 0 18px 48px rgb(0 0 0 / .38); /* a única sombra */
+
+  /* ---------- mapa (OSM padrão escurecido; filtro só no tile pane) ---------- */
+  --mapa-filtro: grayscale(1) invert(1) sepia(.45) brightness(.62) contrast(1.15); /* cinza quente, sem o verde/azul do OSM */
+  --mapa-atribuicao-fundo: rgb(18 15 12 / .72);
+  --pino-contorno: drop-shadow(0 0 1.5px var(--cor-quase-preto)) drop-shadow(0 0 1px var(--cor-quase-preto));
+  --etiqueta-fundo: rgb(18 15 12 / .55);
+  --etiqueta-fundo-hover: rgb(18 15 12 / .8);
+  --etiqueta-filtro: blur(12px) saturate(120%);
+
+  /* ---------- tipografia ---------- */
+  --fonte-titulo: "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+  --fonte-texto: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --fonte-numero: "Atkinson Hyperlegible Mono", ui-monospace, monospace; /* sempre com tabular-nums */
+  --texto-48: 3rem;      /* display, só no hero */
+  --texto-32: 2rem;      /* h1 */
+  --texto-24: 1.5rem;    /* h2 */
+  --texto-18: 1.125rem;  /* h3 */
+  --texto-16: 1rem;      /* corpo, campos */
+  --texto-14: 0.875rem;  /* legenda */
+  --numero-64: 4rem;     /* velocidade no overlay e no cartão */
+  --numero-40: 2.5rem;   /* bitrate, RTT, nota */
+  --altura-titulo: 1.08;
+  --altura-texto: 1.5;
+  --logo-espaco-letras: 0.005em;
+  --logo-simbolo: 1.36em;
+  --logo-vao: 0.2em;
+
+  /* ---------- espaço (só estes) ---------- */
+  --e-4: 4px;
+  --e-8: 8px;
+  --e-12: 12px;
+  --e-16: 16px;
+  --e-20: 20px;
+  --e-24: 24px;
+  --e-32: 32px;
+
+  /* ---------- medidas ---------- */
+  --raio-painel: 28px;
+  --raio-linha: 16px;    /* linhas, botões, campos */
+  --raio-pilula: 999px;  /* selo, toggle, toast */
+  --raio-tick: 2px;      /* tracinhos de medidor */
+  --toque: 44px;         /* alvo mínimo */
+  --topo: 60px;          /* altura do cabeçalho (sem a área segura) */
+  --coluna-lista: 320px;
+  --coluna-telemetria: 380px;
+  --largura-texto: 1200px;
+  --medida-texto: 68ch;
+
+  /* camadas */
+  --z-mapa: 0;
+  --z-painel: 800;
+  --z-folha: 850;
+  --z-topo: 1000;
+  --z-toast: 1100;
+
+  /* ---------- movimento ---------- */
+  --dur-toque: 100ms;    /* escala 0,97 no toque */
+  --dur-rapida: 150ms;   /* hover, cor, toggle (interação frequente: 100 a 150 ms) */
+  --dur-media: 220ms;    /* troca de conteúdo */
+  --dur-toast: 400ms;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --ease-folha: cubic-bezier(.32, .72, 0, 1);
+  --escala-toque: .97;
+  /* molas (lidas pelo ui.js): resposta em segundos; amortecimento 1 = sem quique */
+  --mola-resposta: .34;
+  --mola-amortecimento: 1;
+  --mola-folha-resposta: .3;
+  --mola-folha-amortecimento: .8; /* só depois de arrastar: um quique leve porque houve impulso */
+}
+
+/* ::backdrop só herda do :root a partir do Chrome 122, Safari 17.4 e Firefox 120; antes disso o véu do diálogo sumia.
+   Mesmo valor de --placa-overlay. Regra à parte: um seletor desconhecido numa lista derrubaria o :root inteiro. */
+::backdrop { --placa-overlay: rgb(18 15 12 / .85); }
+
+/* Alto contraste: linhas e legendas mais fortes */
+@media (prefers-contrast: more) {
+  :root { --texto-3: var(--cor-claro); --linha: rgb(255 201 158 / .35); --linha-forte: var(--cor-claro); }
+}
+
+/* Modo claro: páginas de texto e documentação. Principal nunca vira texto aqui. */
+[data-tema="claro"] {
+  color-scheme: light;
+  --fundo: var(--cor-quase-branco);
+  --superficie: var(--cor-claro);
+  --texto: var(--cor-quase-preto);
+  --texto-2: var(--cor-escuro);
+  --texto-3: rgb(87 38 0 / .82);
+  --link: var(--cor-principal-texto);        /* 4,55:1 no quase-branco; no .cartao (claro) vira escuro, abaixo */
+  --chamada: var(--cor-destaque);
+  --foco: var(--cor-principal-texto);        /* 4,55:1 no quase-branco, 3,28:1 no claro */
+  --erro: var(--cor-principal-texto);
+  --erro-texto: var(--cor-escuro);
+  --linha: rgb(87 38 0 / .14);
+  --linha-fraca: rgb(87 38 0 / .08);
+  --linha-forte: rgb(87 38 0 / .6);          /* 3,7:1 no quase-branco, 3,2:1 no claro */
+  --linha-hover: rgb(87 38 0 / .50);
+  --preenchimento: rgb(87 38 0 / .06);
+  --preenchimento-hover: rgb(87 38 0 / .10);
+  --preenchimento-forte: rgb(87 38 0 / .18);
+  --selecionado: rgb(255 201 158 / .6);
+  --anel-selecionado: var(--cor-principal-texto);
+  --campo-fundo: var(--cor-quase-branco);
+  --tick-vazio: rgb(87 38 0 / .14);
+  --alca: rgb(87 38 0 / .35);
+  --selo-off-fundo: var(--cor-claro);
+  --vidro-veu: rgb(250 246 242 / .72);
+  --vidro-veu-folha: rgb(250 246 242 / .85);
+  --vidro-filtro: blur(24px) saturate(120%);
+  --vidro-borda: rgb(87 38 0 / .14);
+  --vidro-solido: var(--cor-quase-branco);
+  --topo-fundo: rgb(250 246 242 / .94);
+  --sombra-vidro: 0 18px 48px rgb(18 15 12 / .12);
+}
+/* link no .cartao claro: principal-texto no claro dá 3,28:1; o escuro dá 8,38:1 */
+[data-tema="claro"] .cartao, .cartao[data-tema="claro"] { --link: var(--cor-escuro); }

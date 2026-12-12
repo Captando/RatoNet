@@ -286,6 +286,13 @@ async def update_my_livepix(data: LivePixToken, streamer: CurrentStreamer):
 
 # --- Streamers públicos ---
 
+@router.get("/map")
+async def get_map_config():
+    """Tiles e atribuição do mapa público (DASHBOARD_MAP_TILE_URL / DASHBOARD_MAP_ATTRIBUTION)."""
+    return {"tile_url": settings.dashboard.map_tile_url,
+            "attribution": settings.dashboard.map_attribution}
+
+
 @router.get("/streamers")
 async def get_streamers():
     """Retorna streamers aprovados com dados de telemetria ao vivo."""

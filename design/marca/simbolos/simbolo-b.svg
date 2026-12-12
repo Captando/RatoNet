@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="#FF7100">
+  <title>RatoNet, símbolo B: Pino-rato</title>
+  <mask id="rn-b">
+    <rect width="32" height="32" fill="#fff"/>
+    <circle cx="7.75" cy="10.89" r="7.75" fill="#000"/>
+    <circle cx="19.75" cy="16.75" r="2" fill="#000"/>
+  </mask>
+  <path mask="url(#rn-b)" d="M29.5 18.25L16.13 10.82A8.5 8.5 0 1 0 16.13 25.68Z"/>
+  <circle cx="7.75" cy="10.89" r="5.5"/>
+</svg>

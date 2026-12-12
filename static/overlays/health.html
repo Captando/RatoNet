@@ -1,162 +1,171 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-overlay>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RatoNet Overlay - Saúde da Conexão</title>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RatoNet · overlay de saúde da transmissão</title>
+<meta name="description" content="Overlay de saúde do vídeo e das conexões da live para o OBS, com dados do RatoNet.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-mono-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<script src="/static/js/dom.js"></script>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    background: transparent;
-    font-family: 'JetBrains Mono', monospace;
-    color: #fff;
-  }
-  .container {
-    display: inline-flex;
-    flex-direction: column;
-    gap: 8px;
-    background: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(10px);
-    border-radius: 12px;
-    padding: 14px 18px;
-    border: 1px solid rgba(255, 102, 0, 0.3);
-    min-width: 220px;
-  }
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .state {
-    font-size: 13px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-  }
-  .state.healthy { color: #22c55e; }
-  .state.degraded { color: #eab308; }
-  .state.critical { color: #ef4444; }
-  .state.down { color: #888; }
-  .score {
-    font-size: 28px;
-    font-weight: 700;
-    line-height: 1;
-  }
-  .bar-container {
-    width: 100%;
-    height: 6px;
-    background: rgba(255,255,255,0.1);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-  .bar-fill {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.5s ease, background 0.5s ease;
-  }
-  .links {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .link-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    border: 1px solid rgba(255,255,255,0.2);
-  }
-  .link-dot.active { background: #22c55e; border-color: #22c55e; }
-  .link-dot.inactive { background: #ef4444; border-color: #ef4444; }
-  .meta {
-    font-size: 11px;
-    color: rgba(255,255,255,0.4);
-  }
+  .saude { width: min(440px, 100%); display: grid; gap: var(--e-16); }
+  .saude-topo { display: grid; gap: var(--e-4); }
+  .saude-linha { display: flex; justify-content: space-between; align-items: baseline; gap: var(--e-16); }
+  .saude-nota { display: flex; align-items: baseline; gap: var(--e-4); flex-shrink: 0; }
+  /* sem dados: some a nota e o medidor; um traço solitário no canto parecia botão */
+  .saude[data-estado="sem-dados"] :is(.saude-nota, .medidor) { display: none; }
+  .saude-taxa { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--e-8); }
+  .links { display: grid; gap: var(--e-8); font-size: var(--texto-18); }
+  .links li { display: grid; grid-template-columns: 12px minmax(0, 1fr) 88px 72px; gap: var(--e-12); align-items: center; }
+  .links li > span:nth-child(n+3) { text-align: right; white-space: nowrap; }
+  .links .cab { font-size: var(--texto-16); color: var(--cor-claro); }
+  .links .link-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .links .link-caiu { grid-column: 3 / 5; text-align: right; color: var(--cor-claro); }
+  .links .amostra { width: 12px; height: 12px; }
+  .saude-marca { display: flex; align-items: center; gap: var(--e-8); padding-top: var(--e-12);
+    border-top: 1px solid var(--placa-borda); font: 700 var(--texto-18)/1 var(--fonte-titulo); color: var(--cor-claro); }
+  .saude-marca svg { width: 24px; height: 24px; color: var(--cor-principal); }
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="header">
-    <span id="state" class="state down">SEM DADOS</span>
-    <span id="score" class="score" style="color:#888">--</span>
+<section class="placa saude" id="placa" aria-label="Saúde da transmissão" data-estado="sem-dados">
+  <div class="saude-topo">
+    <div class="saude-linha">
+      <h1 id="state" class="placa-titulo">Sem dados</h1>
+      <p class="saude-nota"><b id="score" class="placa-numero medio">–</b><span class="placa-meta" id="score-de" hidden>/ 100</span></p>
+    </div>
+    <p id="message" class="placa-meta">Conectando…</p>
   </div>
-  <div class="bar-container">
-    <div id="bar" class="bar-fill" style="width:0%;background:#888"></div>
-  </div>
-  <div id="links" class="links"></div>
-  <div id="meta" class="meta"></div>
-</div>
+  <div id="bar" class="medidor grande" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Saúde do vídeo" style="--valor:0"></div>
+  <p id="meta" class="saude-taxa" hidden></p>
+  <div id="barra" class="barra-links" aria-hidden="true" hidden></div>
+  <ul id="links" class="links" role="list" hidden></ul>
+  <p class="saude-marca"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></p>
+</section>
 
 <script>
 const params = new URLSearchParams(window.location.search);
 const STREAMER_ID = params.get('streamer_id') || '';
 const PULL_KEY = params.get('pull_key') || '';
-const API_BASE = window.location.origin;
+const DADOS = `/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`;
 const POLL_INTERVAL = 2000;
+const esc = RatoNetUI.escapeHTML;
 
+const $placa = document.getElementById('placa');
 const $state = document.getElementById('state');
 const $score = document.getElementById('score');
+const $scoreDe = document.getElementById('score-de');
+const $message = document.getElementById('message');
 const $bar = document.getElementById('bar');
-const $links = document.getElementById('links');
 const $meta = document.getElementById('meta');
+const $barra = document.getElementById('barra');
+const $links = document.getElementById('links');
 
-function stateColor(state) {
-  switch (state) {
-    case 'healthy': return '#22c55e';
-    case 'degraded': return '#eab308';
-    case 'critical': return '#ef4444';
-    default: return '#888';
+// Estado em palavra, nunca só cor (REGRAS).
+const ESTADOS = { healthy: 'Vídeo estável', degraded: 'Vídeo instável', critical: 'Vídeo crítico', down: 'Sinal perdido' };
+const TIPOS = { '4g': '4G', '5g': '5G', '3g': '3G', lte: '4G', wifi: 'Wi-Fi', starlink: 'Starlink', ethernet: 'Cabo', usb: 'USB' };
+const num = new Intl.NumberFormat('pt-BR', { useGrouping: false, maximumFractionDigits: 1 });
+const inteiro = new Intl.NumberFormat('pt-BR', { useGrouping: false, maximumFractionDigits: 0 });
+
+function medidor(valor) {  // null = sem dados: medidor vazio e "Sem dados" para o leitor de tela
+  $bar.style.setProperty('--valor', valor ?? 0);
+  if (valor === null) { $bar.removeAttribute('aria-valuenow'); $bar.setAttribute('aria-valuetext', 'Sem dados'); }
+  else { $bar.setAttribute('aria-valuenow', valor); $bar.removeAttribute('aria-valuetext'); }
+}
+
+function semDados(titulo, mensagem) {
+  $state.textContent = titulo;
+  $message.textContent = mensagem;
+  $message.hidden = !mensagem;
+  $score.textContent = '–';
+  $scoreDe.hidden = true;
+  medidor(null);
+  $placa.dataset.estado = 'sem-dados';
+}
+
+function rede(links) {
+  const ativos = links.filter((l) => l.connected);
+  if (!links.length) { $barra.hidden = $links.hidden = true; return; }
+  const soma = ativos.reduce((s, l) => s + Math.max(0, l.bandwidth_mbps || 0), 0);
+  $barra.innerHTML = ativos.map((l, i) =>
+    `<i class="tom-${i % 4 + 1}" style="flex:${soma > 0 ? Math.max(0, l.bandwidth_mbps || 0) : 1}"></i>`).join('');
+  $barra.hidden = !ativos.length;
+  let tom = 0;
+  $links.innerHTML = '<li class="cab" aria-hidden="true"><span></span><span>Conexão</span><span>RTT</span><span>Perda</span></li>' +
+    links.map((l) => {
+      const nome = `${TIPOS[String(l.type).toLowerCase()] || l.type || 'Rede'} · ${l.interface}`;
+      if (!l.connected) {
+        return `<li><span class="amostra off"></span><span class="link-nome">${esc(nome)}</span><span class="link-caiu">Sem sinal</span></li>`;
+      }
+      return `<li><span class="amostra tom-${tom++ % 4 + 1}"></span><span class="link-nome">${esc(nome)}</span>` +
+        `<span><span class="num">${inteiro.format(l.rtt_ms || 0)}</span> ms</span>` +
+        `<span><span class="num">${num.format(l.packet_loss_pct || 0)}</span>%</span></li>`;
+    }).join('');
+  $links.hidden = false;
+}
+
+function mostrar(data) {
+  if (!data.is_live || !data.health) {
+    semDados('Offline', '');
+    $meta.hidden = $barra.hidden = $links.hidden = true;
+    return;
   }
+  const h = data.health;
+  const links = Array.isArray(data.network_links) ? data.network_links : [];
+  const ativos = links.filter((l) => l.connected).length;
+
+  if (ESTADOS[h.state]) {
+    $state.textContent = ESTADOS[h.state];
+    $message.textContent = h.message || '';
+    $message.hidden = !h.message;
+    $score.textContent = inteiro.format(h.score);
+    $scoreDe.hidden = false;
+    medidor(Math.max(0, Math.min(100, Math.round(h.score))));
+    $placa.dataset.estado = 'ok';
+  } else {
+    // unknown: sem vídeo chegando. Nada de nota 0 inventada; a mensagem padrão do servidor repetiria o título.
+    semDados('Sem dados de vídeo', h.message === 'Sem dados de vídeo' ? '' : h.message || '');
+  }
+
+  const partes = [];
+  if (h.bitrate_kbps > 0) partes.push(`<b class="placa-numero medio">${num.format(h.bitrate_kbps / 1000)}</b><span class="placa-meta">Mbps</span>`);
+  if (links.length) partes.push(`<span class="placa-meta">${partes.length ? '· ' : ''}${ativos} de ${links.length} ${links.length === 1 ? 'conexão' : 'conexões'}</span>`);
+  $meta.innerHTML = partes.join('');
+  $meta.hidden = !partes.length;
+  rede(links);
 }
 
+let falhas = 0;
 async function poll() {
+  let espera = POLL_INTERVAL;
   try {
-    const res = await fetch(
-      `${API_BASE}/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-
-    if (!data.is_live || !data.health) {
-      $state.textContent = 'OFFLINE';
-      $state.className = 'state down';
-      $score.textContent = '-';
-      $score.style.color = '#888';
-      $bar.style.width = '0%';
-      return;
+    const res = await fetch(DADOS, { cache: 'no-store' });
+    if ([401, 404, 422].includes(res.status)) {
+      semDados('Link inválido', 'Copie o link do overlay de novo no painel.');
+      $meta.hidden = $barra.hidden = $links.hidden = true;
+      espera = 30000;
+    } else if (!res.ok) throw new Error(String(res.status));
+    else { falhas = 0; mostrar(await res.json()); }
+  } catch (e) {
+    if (++falhas >= 3) {
+      semDados('Sem conexão', 'O RatoNet não respondeu. Tentando de novo.');
+      $meta.hidden = $barra.hidden = $links.hidden = true;
     }
-
-    const h = data.health;
-    const color = stateColor(h.state);
-
-    $state.textContent = h.state.toUpperCase();
-    $state.className = `state ${h.state}`;
-    $score.textContent = h.score;
-    $score.style.color = color;
-    $bar.style.width = `${h.score}%`;
-    $bar.style.background = color;
-
-    // Link dots
-    const linkDots = [];
-    const totalLinks = h.total_links || 0;
-    const activeLinks = h.active_links || 0;
-    for (let i = 0; i < totalLinks; i++) {
-      const cls = i < activeLinks ? 'active' : 'inactive';
-      linkDots.push(`<div class="link-dot ${cls}"></div>`);
-    }
-    $links.innerHTML = linkDots.join('');
-
-    // Meta
-    const parts = [];
-    if (h.bitrate_kbps > 0) parts.push(`${Math.round(h.bitrate_kbps)} kbps`);
-    if (activeLinks > 0) parts.push(`${activeLinks}/${totalLinks} links`);
-    $meta.textContent = parts.join(' \u2022 ');
-  } catch (e) { /* silencioso */ }
+  }
+  setTimeout(poll, espera);
 }
 
-setInterval(poll, POLL_INTERVAL);
-poll();
+if (STREAMER_ID && PULL_KEY) poll();
+else semDados('Link inválido', 'Copie o link do overlay de novo no painel.');
 </script>
 </body>
 </html>

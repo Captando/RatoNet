@@ -240,3 +240,21 @@ def test_queue_is_scoped_per_streamer(browser_page, web_origin):
       await a.clear();
       return (await a.list()).length === 0 && (await b.list()).length === 1;
     }''')
+
+
+def test_dashboard_list_update_keeps_keyboard_focus(browser_page, web_origin):
+    page = browser_page
+    page.add_init_script(FAKE_WEBSOCKET + FAKE_LEAFLET)
+    page.route('**/api/**', lambda route: route.fulfill(json=[]))
+    page.goto(web_origin + '/')
+    st = lambda i, kmh: {'id': f'x{i}', 'name': f'S{i}', 'color': '#ff6600', 'is_live': True, 'socials': [],
+                         'location_public': True, 'gps': {'lat': -23.0 - i, 'lng': -46.0, 'speed_kmh': kmh}}
+    send = lambda lst: page.evaluate('m => ws.onmessage({data: JSON.stringify(m)})',
+                                     {'type': 'full_sync', 'data': {'streamers': lst}})
+    send([st(1, 10), st(2, 20)])
+    page.wait_for_selector('.linha[data-id="x2"]')
+    page.evaluate("""() => { window.__f = 0; document.querySelector('.linha[data-id="x2"]').focus();
+      window.__no = document.activeElement; document.getElementById('streamer-list').addEventListener('focusin', () => window.__f++); }""")
+    send([st(1, 10), st(2, 37)])  # só a velocidade muda: a linha focada não pode ser recriada
+    page.wait_for_function("document.querySelector('.linha[data-id=\"x2\"]').textContent.includes('37')")
+    assert page.evaluate('[document.activeElement === window.__no, window.__f]') == [True, 0]

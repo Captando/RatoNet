@@ -1,950 +1,681 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
-
+<html lang="pt-BR" data-app>
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RatoNet - Streaming IRL</title>
-    <script src="/static/js/dom.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>RatoNet · mapa ao vivo das lives IRL</title>
+<meta name="description" content="Veja no mapa, em tempo real, onde estão os streamers IRL que usam o RatoNet, com velocidade, conexões e saúde do vídeo. Código aberto.">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RatoNet">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:title" content="RatoNet · mapa ao vivo das lives IRL">
+<meta property="og:description" content="Veja no mapa, em tempo real, onde estão os streamers IRL que usam o RatoNet, com velocidade, conexões e saúde do vídeo.">
+<!-- serve_index (main.py) troca este caminho pela URL absoluta e insere og:url e canonical; não mude a string sem o teste -->
+<meta property="og:image" content="/static/brand/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Símbolo pino-rato e o nome RatoNet: lives IRL no ar, com várias conexões e mapa ao vivo">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-next-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/vendor/leaflet-1.9.4/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<style>
+/* Só o layout desta tela e as peças que a base não tem. Nenhuma cor nova: tudo var(--...). */
+#map { position: fixed; inset: 0; z-index: var(--z-mapa); }
 
-    <!-- Tailwind CSS -->
-    <script src="/static/vendor/tailwindcss-3.4.17.js"></script>
+/* topo sem segmentado (a base dá o resto da linha à direita): marca à esquerda; contagem e relógio à direita */
+.topo-dir { gap: var(--e-12); white-space: nowrap; }
+.topo-dir > span:not(.topo-divisor) { display: inline-flex; align-items: center; gap: var(--e-8); }
+#contagem b, #relogio { color: var(--texto); }
+#conexao .ico { --ico: 16px; color: var(--cor-principal); }
+/* o estado da conexão mora no rodapé da lista (REGRAS); o topo só o repete no celular, com problema, porque lá o rodapé fica fora da tela */
+@media (min-width: 768px) { #conexao, #conexao + .topo-divisor { display: none; } }
 
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Michroma&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
-        rel="stylesheet">
+/* painéis: lista à esquerda (320) e telemetria à direita (380); no celular viram folhas (base) */
+.lista-cabeca { display: grid; gap: var(--e-4); padding-inline: var(--e-24); }
+.lista-colunas { display: flex; justify-content: space-between; margin-top: var(--e-8); padding-bottom: var(--e-8);
+  border-bottom: 1px solid var(--linha); font-size: var(--texto-14); color: var(--texto-3); }
+#lista .folha-corpo { padding-inline: var(--e-12); }
+.lista-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--e-12);
+  padding: var(--e-4) var(--e-24) calc(var(--e-8) + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--linha); font-size: var(--texto-14); color: var(--texto-3); }
+.lista-pe a { display: inline-flex; align-items: center; gap: var(--e-8); min-height: var(--toque); color: var(--texto-2); text-decoration: none; }
+.lista-pe .ico { --ico: 16px; }
 
-    <!-- FontAwesome for Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-        integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw=="
-        crossorigin="anonymous" referrerpolicy="no-referrer">
+.detalhe-cabeca { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--e-12); align-items: start; padding-inline: var(--e-20); }
+.detalhe-topo { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: var(--e-12); align-items: start; min-width: 0; }
+.detalhe-topo h2 { overflow-wrap: anywhere; }
+.detalhe-topo .linha-meta { margin-top: var(--e-8); }
+#detalhe .folha-corpo { display: grid; gap: var(--e-16); align-content: start;
+  padding: var(--e-16) var(--e-20) calc(var(--e-20) + env(safe-area-inset-bottom, 0px)); }
+.detalhe-local { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--e-8); font-size: var(--texto-14); color: var(--texto-2); }
 
-    <!-- Leaflet CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+/* velocidade e rumo */
+.vel { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--e-12); }
+.rumo { display: grid; justify-items: end; gap: var(--e-8); margin-left: auto; font-size: var(--texto-14); color: var(--texto-2); text-align: right; }
+.rumo b { color: var(--texto); }
+.bussola { width: var(--toque); height: var(--toque); display: grid; place-items: center;
+  border: 1px solid var(--linha-forte); border-radius: var(--raio-linha); }
+.bussola svg { width: 28px; height: 28px; max-width: none; color: var(--cor-principal); transform-origin: 37.5% 57%; }
 
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        ratonet: {
-                            primary: '#FF8C00',
-                            dark: '#0a0a0a',
-                            panel: '#111111',
-                            border: '#1a1a1a',
-                            textMuted: '#888888'
-                        },
-                        helios: {
-                            sun: '#FF8C00',
-                            flare: '#FFB347'
-                        }
-                    },
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                        display: ['Michroma', 'sans-serif'],
-                        mono: ['JetBrains Mono', 'monospace']
-                    }
-                }
-            }
-        }
-    </script>
+/* saúde do vídeo e conexões */
+.saude-linha { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--e-12); }
+.saude-estado { display: inline-flex; align-items: center; gap: var(--e-8); }
+.saude-estado .ico { color: var(--cor-principal); }
+.links { display: grid; }
+.links li { display: grid; grid-template-columns: 10px minmax(0, 1fr) 9ch 7ch; gap: var(--e-12); align-items: center;
+  padding: var(--e-8) 0; font-size: var(--texto-14); border-bottom: 1px solid var(--linha-fraca); }
+.links li:last-child { border-bottom: 0; }
+.links li > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.links li > :nth-child(n+3) { text-align: right; white-space: nowrap; }
+.links .cab { padding-top: 0; color: var(--texto-3); }
+.links .off { color: var(--texto-3); }
+.links .desc { grid-column: 3 / -1; }
+.redes { display: grid; }
+.redes a { display: inline-flex; align-items: center; gap: var(--e-8); min-height: var(--toque); font-size: var(--texto-14); overflow-wrap: anywhere; }
+.redes .ico { --ico: 16px; }
 
-    <style>
-        body,
-        html {
-            margin: 0;
-            padding: 0;
-            overflow: hidden;
-            background-color: #000;
-            color: #fff;
-            height: 100%;
-            width: 100%;
-        }
+/* controles do mapa: embaixo à direita (à esquerda da telemetria quando ela está aberta); no celular, no alto */
+.controles-mapa { position: fixed; z-index: var(--z-painel); right: var(--e-16); bottom: var(--e-32); }
 
-        #map {
-            position: absolute;
-            inset: 0;
-            z-index: 0;
-            background: #0a0a0a;
-            height: 100vh;
-            width: 100vw;
-        }
-
-        /* UI layers acima do mapa */
-        .ui-layer {
-            position: absolute;
-            z-index: 1000;
-            pointer-events: none;
-        }
-
-        .ui-interactive {
-            pointer-events: auto;
-        }
-
-        /* Scrollbar */
-        ::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        ::-webkit-scrollbar-track {
-            background: transparent;
-        }
-
-        ::-webkit-scrollbar-thumb {
-            background: rgba(255, 255, 255, 0.1);
-            border-radius: 10px;
-        }
-
-        ::-webkit-scrollbar-thumb:hover {
-            background: rgba(255, 255, 255, 0.2);
-        }
-
-        /* Esconder controles padrão do Leaflet */
-        .leaflet-control-zoom {
-            display: none !important;
-        }
-
-        .leaflet-control-attribution {
-            display: none !important;
-        }
-
-        /* Marcadores Customizados */
-        .streamer-marker {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            width: 60px;
-            margin-left: -30px;
-            margin-top: -30px;
-            filter: drop-shadow(0px 4px 10px rgba(0, 0, 0, 0.5));
-        }
-
-        .streamer-avatar-wrapper {
-            position: relative;
-            width: 44px;
-            height: 44px;
-            border-radius: 50%;
-            background-color: var(--marker-color);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .streamer-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            object-fit: cover;
-            border: 2px solid #111;
-            background-color: #222;
-            box-sizing: border-box;
-        }
-
-        .streamer-status-dot {
-            position: absolute;
-            bottom: -2px;
-            right: -2px;
-            width: 12px;
-            height: 12px;
-            background-color: #ef4444;
-            border: 2px solid #111;
-            border-radius: 50%;
-            z-index: 10;
-        }
-
-        .streamer-name-tag {
-            margin-top: 4px;
-            background-color: rgba(0, 0, 0, 0.75);
-            color: #fff;
-            font-size: 11px;
-            font-weight: 600;
-            padding: 2px 8px;
-            border-radius: 12px;
-            backdrop-filter: blur(4px);
-            white-space: nowrap;
-        }
-
-        /* Ícones Sociais */
-        .social-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 20px;
-            height: 20px;
-            border-radius: 4px;
-            background: rgba(255, 255, 255, 0.1);
-            color: #aaa;
-            font-size: 10px;
-            transition: all 0.2s;
-        }
-
-        .social-btn:hover {
-            background: rgba(255, 255, 255, 0.2);
-            color: #fff;
-        }
-
-        /* View mode button ativo */
-        .view-btn-active {
-            background: rgba(255, 255, 255, 0.1);
-            border-color: rgba(255, 255, 255, 0.2);
-        }
-
-        /* Tooltip genérico */
-        .tooltip-hover {
-            position: absolute;
-            top: -2rem;
-            left: 50%;
-            transform: translateX(-50%);
-            padding: 2px 8px;
-            background: rgba(0, 0, 0, 0.9);
-            font-size: 10px;
-            color: #fff;
-            border-radius: 4px;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.15s;
-            white-space: nowrap;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            backdrop-filter: blur(4px);
-        }
-
-        .group:hover .tooltip-hover {
-            opacity: 1;
-        }
-
-        /* Glow do dot verde */
-        .live-dot {
-            box-shadow: 0 0 4px #4ade80;
-            animation: pulse-dot 2s ease-in-out infinite;
-        }
-
-        @keyframes pulse-dot {
-
-            0%,
-            100% {
-                box-shadow: 0 0 4px #4ade80;
-            }
-
-            50% {
-                box-shadow: 0 0 8px #4ade80, 0 0 12px rgba(74, 222, 128, 0.3);
-            }
-        }
-
-        /* Sidebar retrátil */
-        #sidebar-panel {
-            position: fixed;
-            top: 0;
-            right: 0;
-            height: 100%;
-            width: 340px;
-            z-index: 1100;
-            transform: translateX(100%);
-            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-            pointer-events: none;
-        }
-
-        #sidebar-panel.sidebar-open {
-            transform: translateX(0);
-            pointer-events: auto;
-        }
-
-        #sidebar-overlay {
-            position: fixed;
-            inset: 0;
-            background: rgba(0, 0, 0, 0.5);
-            z-index: 1099;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.3s ease;
-        }
-
-        #sidebar-overlay.sidebar-open {
-            opacity: 1;
-            pointer-events: auto;
-        }
-
-        /* Em desktop (md+), o overlay fica invisível */
-        @media (min-width: 768px) {
-            #sidebar-panel {
-                width: 340px;
-            }
-
-            #sidebar-overlay.sidebar-open {
-                opacity: 0;
-                pointer-events: none;
-            }
-        }
-
-        /* Em mobile, sidebar ocupa mais espaço */
-        @media (max-width: 767px) {
-            #sidebar-panel {
-                width: 300px;
-            }
-        }
-
-        /* Botão toggle da sidebar */
-        #sidebar-toggle {
-            position: fixed;
-            top: 50%;
-            right: 0;
-            z-index: 1101;
-            transform: translateY(-50%);
-            transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-
-        #sidebar-toggle.sidebar-open {
-            right: 340px;
-        }
-
-        @media (max-width: 767px) {
-            #sidebar-toggle.sidebar-open {
-                right: 300px;
-            }
-        }
-
-        /* Zoom controls - posição dinâmica */
-        #zoom-controls {
-            transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-    </style>
+@media (min-width: 768px) {
+  .painel { position: fixed; z-index: var(--z-painel); top: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-16));
+    max-height: calc(100dvh - var(--topo) - env(safe-area-inset-top, 0px) - var(--e-32)); }
+  #lista { left: var(--e-16); width: var(--coluna-lista); }
+  /* 768 a 1179: gaveta por cima do mapa; o pé fica livre para a atribuição */
+  #detalhe { right: var(--e-16); width: var(--coluna-telemetria); z-index: calc(var(--z-painel) + 1);
+    max-height: calc(100dvh - var(--topo) - env(safe-area-inset-top, 0px) - var(--e-32) - var(--e-32)); }
+  .lista-cabeca, .detalhe-cabeca { padding-top: var(--e-20); }
+  #lista .folha-corpo { padding-block: var(--e-8) var(--e-12); }
+  #lista .linha-titulo { -webkit-line-clamp: 3; } /* nome longo inteiro, como na prévia aprovada */
+}
+@media (min-width: 768px) and (max-width: 1179px) {
+  /* a gaveta para acima dos controles do mapa (3 botões, 2 respiros e o divisor) */
+  #detalhe { max-height: calc(100dvh - var(--topo) - env(safe-area-inset-top, 0px) - var(--e-16) - var(--e-32) - var(--e-12)
+    - 3 * var(--toque) - 4 * var(--e-4) - 1px); }
+}
+@media (min-width: 1180px) {
+  #detalhe-fechar { display: none; }
+  /* transform, não right: andar 392 px por layout contava como layout shift (CLS) quando a telemetria abre */
+  #detalhe:not([hidden]) ~ .controles-mapa { transform: translateX(calc(-1 * (var(--coluna-telemetria) + var(--e-12)))); }
+}
+@media (max-width: 767px) {
+  .controles-mapa { top: calc(var(--topo) + env(safe-area-inset-top, 0px) + var(--e-8)); right: var(--e-12); bottom: auto; }
+}
+</style>
+<script src="/static/js/ui.js" defer></script>
 </head>
-
-<body class="font-sans antialiased text-white selection:bg-ratonet-primary selection:text-white">
-
-    <!-- Container do Mapa -->
-    <div id="map"></div>
-
-    <!-- ============================================================ -->
-    <!-- HEADER BAR (estilo Helios) -->
-    <!-- ============================================================ -->
-    <header
-        class="fixed inset-x-0 top-0 h-9 bg-black/40 backdrop-blur-sm flex items-center justify-between px-4 z-50 border-b border-white/5 ui-interactive">
-        <!-- Esquerda: Logo + Info -->
-        <div class="flex items-center gap-3">
-            <span class="text-helios-sun font-display font-bold text-xs tracking-wider">RATONET OS</span>
-            <div class="w-px h-4 bg-white/10"></div>
-            <span class="text-white/60 text-[11px] font-medium" id="header-streamer-count">0 streamers</span>
-            <span class="text-white/20 hidden sm:inline">&bull;</span>
-            <span class="text-white/60 text-[11px] font-medium hidden sm:inline" id="header-live-count">0 ao vivo</span>
-        </div>
-
-        <!-- Direita: Status + Horário -->
-        <div class="flex items-center gap-3">
-            <div class="flex items-center gap-1.5" id="header-online-status">
-                <div class="w-1.5 h-1.5 rounded-full bg-green-400 live-dot"></div>
-                <span class="text-green-400/60 text-[10px] hidden sm:inline" id="header-viewers">0 viewers</span>
-            </div>
-            <span class="text-white/30 text-[10px] hidden sm:inline">ONLINE</span>
-            <span class="text-white/60 text-[11px] font-mono" id="header-clock">--:-- BRT</span>
-        </div>
-    </header>
-
-    <!-- ============================================================ -->
-    <!-- TELEMETRY CARD (canto superior esquerdo) -->
-    <!-- ============================================================ -->
-    <div class="ui-layer top-12 left-4 ui-interactive">
-        <div
-            class="bg-black/40 backdrop-blur-sm rounded-xl border border-white/5 p-4 flex flex-col gap-3 min-w-[140px] shadow-lg hidden sm:flex">
-            <div class="text-helios-flare font-display font-bold text-[10px] tracking-wider uppercase">Telemetria</div>
-
-            <div class="space-y-2.5">
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-clock w-3 text-white/40 text-[10px]"></i>
-                    <div>
-                        <div class="text-[9px] text-white/40 font-mono uppercase">Uptime</div>
-                        <div class="text-xs font-bold text-white/80 font-mono" id="telemetry-uptime">--</div>
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-gauge-high w-3 text-white/40 text-[10px]"></i>
-                    <div>
-                        <div class="text-[9px] text-white/40 font-mono uppercase">Vel. Média</div>
-                        <div class="text-xs font-bold text-white/80 font-mono" id="telemetry-speed">0 km/h</div>
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-video w-3 text-white/40 text-[10px]"></i>
-                    <div>
-                        <div class="text-[9px] text-white/40 font-mono uppercase">Câmeras</div>
-                        <div class="text-xs font-bold text-white/80 font-mono" id="telemetry-cams">0 ON</div>
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <i class="fa-solid fa-users w-3 text-white/40 text-[10px]"></i>
-                    <div>
-                        <div class="text-[9px] text-white/40 font-mono uppercase">Viewers</div>
-                        <div class="text-xs font-bold text-white/80 font-mono" id="telemetry-viewers">0</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- BANNER DE STATUS DA CONEXÃO -->
-    <!-- ============================================================ -->
-    <div id="status-banner" class="ui-layer top-12 left-1/2 -translate-x-1/2 w-max max-w-[90vw]">
-        <div
-            class="bg-blue-500/10 backdrop-blur-md border border-blue-500/30 text-blue-400 px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 shadow-lg">
-            <i class="fa-solid fa-satellite-dish text-sm"></i>
-            <span class="text-center">Conectando ao servidor...</span>
-        </div>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- SIDEBAR OVERLAY (mobile) -->
-    <!-- ============================================================ -->
-    <div id="sidebar-overlay" onclick="toggleSidebar()"></div>
-
-    <!-- ============================================================ -->
-    <!-- SIDEBAR TOGGLE BUTTON -->
-    <!-- ============================================================ -->
-    <button id="sidebar-toggle" onclick="toggleSidebar()"
-        class="w-8 h-10 bg-black/60 backdrop-blur-sm border border-white/5 border-r-0 rounded-l-lg flex items-center justify-center text-white/60 hover:text-white hover:bg-black/80 transition-all shadow-lg">
-        <i id="sidebar-toggle-icon" class="fa-solid fa-chevron-left text-xs"></i>
-    </button>
-
-    <!-- ============================================================ -->
-    <!-- SIDEBAR (direita, retrátil) -->
-    <!-- ============================================================ -->
-    <div id="sidebar-panel">
-        <div class="h-full bg-black/80 backdrop-blur-xl border-l border-white/5 flex flex-col shadow-2xl pt-9">
-
-            <!-- Cabeçalho Sidebar -->
-            <div class="p-5 pb-3 border-b border-white/5 flex items-center justify-between">
-                <div>
-                    <h2 class="font-display text-helios-sun text-sm uppercase tracking-wider">RatoNet</h2>
-                    <p class="text-[11px] text-white/40 mt-1 font-mono" id="sidebar-subtitle">Aguardando streamers...
-                    </p>
-                </div>
-                <button onclick="toggleSidebar()"
-                    class="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/40 hover:text-white transition-colors md:hidden">
-                    <i class="fa-solid fa-xmark text-xs"></i>
-                </button>
-            </div>
-
-            <!-- Lista de Streamers -->
-            <div class="flex-1 overflow-y-auto p-3 flex flex-col gap-0.5" id="streamer-list">
-                <!-- Injetado via JS -->
-            </div>
-
-            <!-- Rodapé da Sidebar -->
-            <div class="p-4 mt-auto">
-                <div class="w-full pt-3 border-t border-white/5 text-center">
-                    <a href="https://ratonet.com.br" target="_blank" rel="noopener noreferrer"
-                        class="text-white/20 text-[9px] uppercase tracking-widest hover:text-helios-sun transition-colors">
-                        Powered by <span class="font-display">RATONET</span>
-                    </a>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- VIEW MODE SWITCHER (inferior central) -->
-    <!-- ============================================================ -->
-    <div
-        class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1.5 bg-black/40 backdrop-blur-sm rounded-2xl border border-white/5 shadow-lg ui-interactive">
-        <button onclick="switchView('map')" id="view-btn-map"
-            class="relative group flex items-center gap-1.5 rounded-xl transition-all duration-200 border px-3 py-2 bg-white/10 border-white/20">
-            <i class="fa-solid fa-map text-sm leading-none"></i>
-            <span class="text-xs font-bold transition-colors duration-200 hidden sm:inline text-white/80">Mapa</span>
-            <div class="tooltip-hover">Mapa em tela cheia</div>
-        </button>
-        <button onclick="switchView('eyerat')" id="view-btn-eyerat"
-            class="relative group flex items-center gap-1.5 rounded-xl transition-all duration-200 border px-3 py-2 bg-white/5 border-transparent hover:bg-white/10">
-            <i class="fa-solid fa-tv text-sm leading-none"></i>
-            <span
-                class="text-xs font-bold transition-colors duration-200 hidden sm:inline text-white/50 group-hover:text-white/80">eyeRat</span>
-            <div class="tooltip-hover">Grid de vigilância</div>
-        </button>
-        <button onclick="switchView('split')" id="view-btn-split"
-            class="relative group flex items-center gap-1.5 rounded-xl transition-all duration-200 border px-3 py-2 bg-white/5 border-transparent hover:bg-white/10">
-            <i class="fa-solid fa-bolt text-sm leading-none"></i>
-            <span
-                class="text-xs font-bold transition-colors duration-200 hidden sm:inline text-white/50 group-hover:text-white/80">Split</span>
-            <div class="tooltip-hover">Mapa + streams</div>
-        </button>
-    </div>
-
-    <!-- ============================================================ -->
-    <!-- CONTROLES DE ZOOM (canto inferior direito do mapa) -->
-    <!-- ============================================================ -->
-    <div id="zoom-controls" class="ui-layer bottom-6 flex flex-col gap-2 ui-interactive" style="right: 24px;">
-        <button id="zoom-in"
-            class="w-8 h-8 bg-black/40 hover:bg-white/10 border border-white/5 rounded-lg flex items-center justify-center text-white/60 hover:text-white transition-all backdrop-blur-sm shadow-lg">
-            <i class="fa-solid fa-plus text-xs"></i>
-        </button>
-        <button id="zoom-out"
-            class="w-8 h-8 bg-black/40 hover:bg-white/10 border border-white/5 rounded-lg flex items-center justify-center text-white/60 hover:text-white transition-all backdrop-blur-sm shadow-lg">
-            <i class="fa-solid fa-minus text-xs"></i>
-        </button>
-    </div>
-
-    <!-- Container de Toasts/Notificações -->
-    <div id="toast-container"
-        class="ui-layer bottom-10 left-1/2 -translate-x-1/2 flex flex-col gap-2 items-center z-[2000]"></div>
-
-    <!-- Scripts Leaflet e Lógica -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-    <script>
-        // ============================================================
-        // RatoNet Dashboard - Frontend com WebSocket em tempo real
-        // ============================================================
-
-        // ============================================================
-        // Sidebar Toggle
-        // ============================================================
-        let sidebarOpen = false;
-        function toggleSidebar() {
-            sidebarOpen = !sidebarOpen;
-            const panel = document.getElementById('sidebar-panel');
-            const overlay = document.getElementById('sidebar-overlay');
-            const toggle = document.getElementById('sidebar-toggle');
-            const toggleIcon = document.getElementById('sidebar-toggle-icon');
-            const zoomControls = document.getElementById('zoom-controls');
-
-            if (sidebarOpen) {
-                panel.classList.add('sidebar-open');
-                overlay.classList.add('sidebar-open');
-                toggle.classList.add('sidebar-open');
-                toggleIcon.classList.remove('fa-chevron-left');
-                toggleIcon.classList.add('fa-chevron-right');
-                // Mover zoom controls para a esquerda da sidebar em desktop
-                if (window.innerWidth >= 768) {
-                    zoomControls.style.right = '364px';
-                }
-            } else {
-                panel.classList.remove('sidebar-open');
-                overlay.classList.remove('sidebar-open');
-                toggle.classList.remove('sidebar-open');
-                toggleIcon.classList.remove('fa-chevron-right');
-                toggleIcon.classList.add('fa-chevron-left');
-                zoomControls.style.right = '24px';
-            }
-            // Invalidar tamanho do mapa após a transição
-            setTimeout(() => map.invalidateSize(), 350);
-        }
-
-        // Abrir sidebar por padrão em desktop
-        if (window.innerWidth >= 768) {
-            toggleSidebar();
-        }
-
-        // View Mode Switcher
-        let currentView = 'map';
-        function switchView(mode) {
-            currentView = mode;
-            document.querySelectorAll('[id^="view-btn-"]').forEach(btn => {
-                btn.classList.remove('bg-white/10', 'border-white/20');
-                btn.classList.add('bg-white/5', 'border-transparent');
-                const label = btn.querySelector('span');
-                if (label) { label.classList.remove('text-white/80'); label.classList.add('text-white/50'); }
-            });
-            const active = document.getElementById('view-btn-' + mode);
-            if (active) {
-                active.classList.remove('bg-white/5', 'border-transparent');
-                active.classList.add('bg-white/10', 'border-white/20');
-                const label = active.querySelector('span');
-                if (label) { label.classList.remove('text-white/50'); label.classList.add('text-white/80'); }
-            }
-        }
-
-        // Header Clock
-        function updateClock() {
-            const now = new Date();
-            const h = String(now.getHours()).padStart(2, '0');
-            const m = String(now.getMinutes()).padStart(2, '0');
-            const el = document.getElementById('header-clock');
-            if (el) el.textContent = h + ':' + m + ' BRT';
-        }
-        updateClock();
-        setInterval(updateClock, 30000);
-
-        // Toast notifications
-        function showToast(title, subtitle) {
-            const container = document.getElementById('toast-container');
-            const toast = document.createElement('div');
-
-            toast.className = 'bg-black/80 border border-white/10 text-white px-4 py-3 rounded-xl text-sm font-medium shadow-2xl backdrop-blur-md transform transition-all duration-300 translate-y-4 opacity-0 flex items-center gap-3';
-            toast.innerHTML = `
-                <div class="bg-helios-sun/20 p-2 rounded-lg text-helios-sun"><i class="fa-solid fa-circle-info"></i></div>
-                <div><span class="text-helios-sun font-bold">${RatoNetUI.escapeHTML(title)}</span><br><span class="text-xs text-white/60 font-normal">${RatoNetUI.escapeHTML(subtitle)}</span></div>
-            `;
-
-            container.appendChild(toast);
-
-            requestAnimationFrame(() => {
-                toast.classList.remove('translate-y-4', 'opacity-0');
-                toast.classList.add('translate-y-0', 'opacity-100');
-            });
-
-            setTimeout(() => {
-                toast.classList.remove('translate-y-0', 'opacity-100');
-                toast.classList.add('translate-y-4', 'opacity-0');
-                setTimeout(() => toast.remove(), 300);
-            }, 3500);
-        }
-
-        // Estado global dos streamers
-        let streamers = [];
-        const markers = {};      // id → L.marker
-        const polylines = {};    // id → L.polyline
-
-        // Mapa de ícones sociais
-        const socialIconMap = {
-            'instagram': 'fa-instagram',
-            'tiktok': 'fa-tiktok',
-            'twitter': 'fa-twitter',
-            'youtube': 'fa-youtube',
-        };
-
-        // Inicializar Mapa
-        const map = L.map('map', {
-            zoomControl: false,
-            attributionControl: false
-        }).setView([-13.0, -52.0], 5);
-
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
-            maxZoom: 19,
-        }).addTo(map);
-
-        // Controles de zoom
-        document.getElementById('zoom-in').addEventListener('click', () => map.zoomIn());
-        document.getElementById('zoom-out').addEventListener('click', () => map.zoomOut());
-
-        // Trail de posições
-        const trails = {};
-        const MAX_TRAIL_POINTS = 500;
-
-        const sidebarList = document.getElementById('streamer-list');
-        // Sem avatar, ícone local: o nome e o IP do visitante não vão para serviço de terceiros.
-        const defaultAvatar = "/static/pwa/icon-192.svg";
-
-        function removeFromMap(id) {
-            if (markers[id]) map.removeLayer(markers[id]);
-            if (polylines[id]) map.removeLayer(polylines[id]);
-            delete markers[id];
-            delete polylines[id];
-            delete trails[id];
-        }
-
-        // Sem posição pública (privado, sem GPS ou sem fix em 0,0) não há marcador.
-        function publicLatLng(streamer) {
-            if (streamer.location_public === false || !streamer.gps) return null;
-            const lat = Number(streamer.gps.lat), lng = Number(streamer.gps.lng);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
-            return [lat, lng];
-        }
-
-        // ============================================================
-        // Atualizar telemetria no header + card
-        // ============================================================
-        function updateTelemetry(streamerList) {
-            const liveCount = streamerList.filter(s => s.is_live).length;
-            const totalViewers = liveCount; // placeholder, pode ser expandido
-            const avgSpeed = streamerList.length > 0
-                ? Math.round(streamerList.reduce((sum, s) => sum + (s.gps?.speed_kmh || 0), 0) / streamerList.length)
-                : 0;
-
-            // Header
-            const hStreamerCount = document.getElementById('header-streamer-count');
-            const hLiveCount = document.getElementById('header-live-count');
-            const hViewers = document.getElementById('header-viewers');
-            if (hStreamerCount) hStreamerCount.textContent = `${streamerList.length} streamer${streamerList.length !== 1 ? 's' : ''}`;
-            if (hLiveCount) hLiveCount.textContent = `${liveCount} ao vivo`;
-            if (hViewers) hViewers.textContent = `${liveCount} viewers`;
-
-            // Telemetry card
-            const tSpeed = document.getElementById('telemetry-speed');
-            const tCams = document.getElementById('telemetry-cams');
-            const tViewers = document.getElementById('telemetry-viewers');
-            if (tSpeed) tSpeed.textContent = `${avgSpeed} km/h`;
-            if (tCams) tCams.textContent = `${liveCount} ON`;
-            if (tViewers) tViewers.textContent = `${liveCount}`;
-
-            // Sidebar subtitle
-            const sidebarSub = document.getElementById('sidebar-subtitle');
-            if (sidebarSub) {
-                sidebarSub.textContent = `${streamerList.length} streamer${streamerList.length !== 1 ? 's' : ''} \u2022 ${liveCount} ao vivo`;
-            }
-        }
-
-        // ============================================================
-        // Renderização de streamers
-        // ============================================================
-        function renderStreamers(streamerList) {
-            const present = new Set((streamerList || []).map(s => s.id));
-            Object.keys(markers).forEach(id => { if (!present.has(id)) removeFromMap(id); });
-
-            if (!streamerList || streamerList.length === 0) {
-                renderEmptyState();
-                updateTelemetry([]);
-                return;
-            }
-
-            sidebarList.innerHTML = '';
-            updateTelemetry(streamerList);
-
-            streamerList.forEach((streamer, index) => {
-                const latLng = publicLatLng(streamer);
-                const speed = streamer.gps?.speed_kmh || 0;
-                const safeName = RatoNetUI.escapeHTML(streamer.name);
-                const safeColor = RatoNetUI.color(streamer.color);
-                const safeAvatar = RatoNetUI.escapeHTML(RatoNetUI.safeURL(streamer.avatar_url) || defaultAvatar);
-                const speedText = speed > 0 ? `${Math.round(speed)} km/h` : '0 km/h';
-                const socials = (streamer.socials || []).filter(s => Object.hasOwn(socialIconMap, s)).map(s => socialIconMap[s]);
-                const healthScore = streamer.health ? Number(streamer.health.score) : null;
-                const healthState = streamer.health ? streamer.health.state : 'unknown';
-
-                let healthColor = '#6b7280';
-                if (healthState === 'healthy') healthColor = '#10b981';
-                else if (healthState === 'degraded') healthColor = '#f59e0b';
-                else if (healthState === 'critical') healthColor = '#ef4444';
-                else if (healthState === 'down') healthColor = '#6b7280';
-
-                // --- Marcador no mapa ---
-                if (!latLng) {
-                    removeFromMap(streamer.id);
-                } else {
-                    if (!trails[streamer.id]) trails[streamer.id] = [];
-                    const trail = trails[streamer.id];
-                    const lastPt = trail.length > 0 ? trail[trail.length - 1] : null;
-                    if (!lastPt || lastPt[0] !== latLng[0] || lastPt[1] !== latLng[1]) {
-                        trail.push(latLng);
-                        if (trail.length > MAX_TRAIL_POINTS) trail.shift();
-                    }
-
-                    if (polylines[streamer.id]) {
-                        polylines[streamer.id].setLatLngs(trail);
-                    } else {
-                        polylines[streamer.id] = L.polyline(trail, {
-                            color: safeColor,
-                            weight: 4,
-                            opacity: 0.8,
-                            lineJoin: 'round'
-                        }).addTo(map);
-                    }
-
-                    if (markers[streamer.id]) {
-                        markers[streamer.id].setLatLng(latLng);
-                    } else {
-                        const customIcon = L.divIcon({
-                            className: '',
-                            html: `
-                                <div class="streamer-marker" style="--marker-color: ${safeColor}">
-                                    <div class="streamer-avatar-wrapper">
-                                        <img src="${safeAvatar}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="streamer-avatar" alt="${safeName}">
-                                        <div class="streamer-status-dot" style="background-color: ${streamer.is_live ? '#ef4444' : '#6b7280'}"></div>
-                                    </div>
-                                    <div class="streamer-name-tag">${RatoNetUI.escapeHTML(streamer.name.split(' ')[0])}</div>
-                                </div>
-                            `,
-                            iconSize: [60, 60],
-                            iconAnchor: [30, 30]
-                        });
-                        markers[streamer.id] = L.marker(latLng, { icon: customIcon }).addTo(map);
-                    }
-                }
-
-                // --- Item na Sidebar ---
-                const socialHtml = socials.map(icon =>
-                    `<button class="social-btn" onclick="event.stopPropagation()"><i class="fa-brands ${icon}"></i></button>`
-                ).join('');
-
-                const healthBadge = healthScore !== null
-                    ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded" style="background: ${healthColor}20; color: ${healthColor}">${healthScore}%</span>`
-                    : '';
-
-                const listItemHtml = `
-                    <div class="flex p-2.5 rounded-xl hover:bg-white/5 cursor-pointer transition-colors group" ${latLng ? `onclick="map.setView([${latLng[0]}, ${latLng[1]}], 14)"` : ''}>
-                        <div class="relative flex-shrink-0 mr-3">
-                            <div class="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden" style="background-color: ${safeColor}">
-                                <img src="${safeAvatar}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="w-[36px] h-[36px] rounded-full object-cover border-2 border-black" alt="${safeName}">
-                            </div>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center gap-1.5 mb-1">
-                                <h3 class="text-sm font-semibold text-white/90 truncate group-hover:text-white transition-colors">${safeName}</h3>
-                                ${streamer.is_crown ? '<i class="fa-solid fa-crown text-yellow-500 text-[10px]" title="Host"></i>' : ''}
-                            </div>
-                            <div class="flex items-center flex-wrap gap-2">
-                                <span class="${streamer.is_live ? 'bg-red-600' : 'bg-white/10'} text-white text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider">${streamer.is_live ? 'Live' : 'Offline'}</span>
-                                <span class="text-xs text-white/40 font-mono">${speedText}</span>
-                                ${healthBadge}
-                            </div>
-                            ${socialHtml ? `<div class="flex gap-1.5 mt-2">${socialHtml}</div>` : ''}
-                        </div>
-                    </div>
-                `;
-                sidebarList.insertAdjacentHTML('beforeend', listItemHtml);
-            });
-        }
-
-        // ============================================================
-        // WebSocket
-        // ============================================================
-        let ws = null;
-        let wsReconnectTimer = null;
-
-        // Junta as mensagens num render a cada 100 ms. setTimeout, não requestAnimationFrame:
-        // em aba escondida o rAF para e o rastro perderia os pontos.
-        let renderPending = false;
-        function scheduleRender() {
-            if (renderPending) return;
-            renderPending = true;
-            setTimeout(() => { renderPending = false; renderStreamers(streamers); }, 100);
-        }
-
-        function connectWebSocket() {
-            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const wsUrl = `${protocol}//${location.host}/ws/dashboard`;
-
-            ws = new WebSocket(wsUrl);
-
-            ws.onopen = () => {
-                console.log('[RatoNet] WebSocket conectado');
-                updateBanner('connected');
-            };
-
-            ws.onmessage = (event) => {
-                try {
-                    const msg = JSON.parse(event.data);
-
-                    if (msg.type === 'full_sync' && msg.data.streamers) {
-                        streamers = msg.data.streamers;
-                        scheduleRender();
-                    } else if (msg.type === 'streamer_update' && msg.data.streamer) {
-                        const idx = streamers.findIndex(s => s.id === msg.data.streamer_id);
-                        if (idx !== -1) {
-                            streamers[idx] = msg.data.streamer;
-                        } else {
-                            streamers.push(msg.data.streamer);
-                        }
-                        scheduleRender();
-                    } else if (msg.type === 'streamer_online' && msg.data.streamer) {
-                        const existing = streamers.findIndex(s => s.id === msg.data.streamer.id);
-                        if (existing !== -1) {
-                            streamers[existing] = msg.data.streamer;
-                        } else {
-                            streamers.push(msg.data.streamer);
-                        }
-                        scheduleRender();
-                    } else if (msg.type === 'streamer_offline' && msg.data.streamer_id) {
-                        const idx = streamers.findIndex(s => s.id === msg.data.streamer_id);
-                        if (idx !== -1) streamers.splice(idx, 1);
-                        scheduleRender();
-                    }
-                } catch (e) {
-                    console.warn('[RatoNet] Erro ao processar mensagem:', e);
-                }
-            };
-
-            ws.onclose = () => {
-                console.log('[RatoNet] WebSocket desconectado, reconectando em 3s...');
-                updateBanner('disconnected');
-                wsReconnectTimer = setTimeout(connectWebSocket, 3000);
-            };
-
-            ws.onerror = (err) => {
-                console.warn('[RatoNet] WebSocket erro:', err);
-                ws.close();
-            };
-        }
-
-        // ============================================================
-        // Banner de status + estado vazio
-        // ============================================================
-        function updateBanner(state) {
-            const banner = document.querySelector('#status-banner > div');
-            if (!banner) return;
-            const span = banner.querySelector('span');
-            const icon = banner.querySelector('i');
-
-            banner.className = 'backdrop-blur-md px-4 py-2 rounded-full text-xs font-medium flex items-center gap-2 shadow-lg';
-
-            if (state === 'connected') {
-                banner.classList.add('bg-green-500/10', 'border', 'border-green-500/30', 'text-green-400');
-                icon.className = 'fa-solid fa-signal text-sm';
-                span.textContent = 'Conectado ao servidor — dados em tempo real';
-                setTimeout(() => { document.getElementById('status-banner').style.display = 'none'; }, 3000);
-            } else if (state === 'disconnected') {
-                banner.classList.add('bg-yellow-500/10', 'border', 'border-yellow-500/30', 'text-yellow-400');
-                icon.className = 'fa-solid fa-satellite-dish text-sm';
-                span.textContent = 'Reconectando ao servidor...';
-                document.getElementById('status-banner').style.display = '';
-            } else if (state === 'api_fallback') {
-                banner.classList.add('bg-blue-500/10', 'border', 'border-blue-500/30', 'text-blue-400');
-                icon.className = 'fa-solid fa-database text-sm';
-                span.textContent = 'Dados via API — sem tempo real';
-                setTimeout(() => { document.getElementById('status-banner').style.display = 'none'; }, 5000);
-            } else if (state === 'empty') {
-                banner.classList.add('bg-white/5', 'border', 'border-white/10', 'text-white/60');
-                icon.className = 'fa-solid fa-satellite-dish text-sm';
-                span.textContent = 'Nenhum streamer ao vivo no momento';
-                document.getElementById('status-banner').style.display = '';
-            }
-        }
-
-        function renderEmptyState() {
-            sidebarList.innerHTML = `
-                <div class="flex flex-col items-center justify-center py-12 text-center">
-                    <div class="text-4xl mb-4 opacity-30"><i class="fa-solid fa-satellite-dish"></i></div>
-                    <h3 class="text-sm font-semibold text-white/50 mb-2">Nenhum streamer ao vivo</h3>
-                    <p class="text-xs text-white/30 px-4">Quando streamers conectarem seus field agents, eles aparecerão aqui automaticamente.</p>
-                </div>
-            `;
-        }
-
-        // Fallback API REST
-        async function fetchStreamersFromAPI() {
-            try {
-                const resp = await fetch('/api/streamers');
-                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                const data = await resp.json();
-                if (data.length > 0) {
-                    streamers = data;
-                    renderStreamers(streamers);
-                    updateBanner('api_fallback');
-                } else {
-                    renderEmptyState();
-                    updateBanner('empty');
-                }
-            } catch (e) {
-                console.log('[RatoNet] API também indisponível:', e.message);
-                renderEmptyState();
-                updateBanner('empty');
-            }
-        }
-
-        // ============================================================
-        // Inicialização
-        // ============================================================
-        try {
-            connectWebSocket();
-        } catch (e) {
-            console.log('[RatoNet] WebSocket indisponível, tentando API...');
-            fetchStreamersFromAPI();
-        }
-
-        setTimeout(() => {
-            if (streamers.length === 0) {
-                console.log('[RatoNet] Timeout WebSocket, buscando via API...');
-                fetchStreamersFromAPI();
-            }
-        }, 3000);
-
-        map.setView([0, 0], 3);
-    </script>
+<body>
+<h1 class="sr">RatoNet: mapa ao vivo das lives IRL</h1>
+
+<header class="topo" id="topo">
+  <div class="topo-esq">
+    <a class="marca" href="/" aria-label="RatoNet, mapa ao vivo"><svg class="marca-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg><span translate="no">RatoNet</span></a>
+  </div>
+  <div class="topo-dir">
+    <span id="conexao" hidden></span>
+    <span class="topo-divisor" aria-hidden="true"></span>
+    <span id="contagem">Carregando…</span>
+    <span class="topo-divisor" aria-hidden="true"></span>
+    <span class="num esconder-celular" id="relogio">--:-- BRT</span>
+  </div>
+</header>
+
+<section class="folha vidro painel" id="lista" data-folha data-alturas="148,45%,100%" data-nivel="1" aria-labelledby="lista-titulo">
+  <header class="folha-cabeca lista-cabeca">
+    <button type="button" class="folha-alca" aria-label="Expandir ou recolher a lista"></button>
+    <h2 id="lista-titulo">Ao vivo agora</h2>
+    <p class="legenda texto-2" id="lista-sub">Conectando ao servidor…</p>
+    <div class="lista-colunas" id="lista-colunas" aria-hidden="true" hidden><span>Streamer</span><span>Saúde</span></div>
+  </header>
+  <div class="folha-corpo">
+    <ul class="lista" id="streamer-list" role="list">
+      <li class="vazio"><p>Carregando streamers…</p></li>
+    </ul>
+    <noscript><p class="vazio">Ative o JavaScript para ver o mapa e a lista ao vivo.</p></noscript>
+  </div>
+  <!-- hidden até os primeiros dados: se nascesse visível, desceria com a lista (CLS de 0,23 com 12 streamers a 768) -->
+  <footer class="lista-pe" id="lista-pe" hidden>
+    <a href="https://github.com/Captando/RatoNet" target="_blank" rel="noopener noreferrer"><span><span translate="no">RatoNet</span> · código aberto · Captando</span><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-externo"/></svg><span class="sr"> (abre em nova aba)</span></a>
+    <span id="rodape-status">Conectando…</span>
+  </footer>
+</section>
+
+<section class="folha vidro painel" id="detalhe" data-folha data-alturas="0,62%,100%" data-nivel="0" aria-labelledby="detalhe-nome" hidden>
+  <header class="folha-cabeca detalhe-cabeca">
+    <button type="button" class="folha-alca" aria-label="Expandir ou recolher a telemetria"></button>
+    <div class="detalhe-topo" id="detalhe-topo"></div>
+    <button type="button" class="botao botao-icone" id="detalhe-fechar" aria-label="Fechar telemetria"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-x"/></svg></button>
+  </header>
+  <div class="folha-corpo" id="detalhe-corpo"></div>
+</section>
+
+<div id="map" class="mapa" role="application" aria-label="Mapa com a posição pública dos streamers ao vivo"></div>
+
+<div class="controles-mapa vidro" id="controles" role="group" aria-label="Controles do mapa">
+  <button type="button" class="botao botao-icone" id="zoom-in" aria-label="Aproximar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-mais"/></svg></button>
+  <button type="button" class="botao botao-icone" id="zoom-out" aria-label="Afastar"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-menos"/></svg></button>
+  <hr>
+  <button type="button" class="botao botao-icone" id="enquadrar" aria-label="Mostrar todos os streamers"><svg class="ico" aria-hidden="true"><use href="/static/icons/icons.svg#i-enquadrar"/></svg></button>
+</div>
+
+<!-- no fim do body, não no head: o primeiro paint não espera os 148 KB do Leaflet; a ordem de execução é a mesma -->
+<script src="/static/vendor/leaflet-1.9.4/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
+<script src="/static/js/dom.js"></script>
+<script>
+'use strict';
+// RatoNet, dashboard público. Dados: WebSocket /ws/dashboard (full_sync, streamer_update, streamer_offline),
+// com /api/streamers de reserva; tiles e atribuição de /api/map. Só posição pública vira marcador.
+const ICONES = '/static/icons/icons.svg';
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const MAX_TRAIL_POINTS = 500;
+const etiqueta = () => (movel.matches ? 200 : 248);  // até onde a etiqueta do selecionado vai, a partir do pino
+const esc = RatoNetUI.escapeHTML;
+const $ = (id) => document.getElementById(id);
+const movel = matchMedia('(max-width: 767px)');
+const largo = matchMedia('(min-width: 1180px)');
+const reduz = matchMedia('(prefers-reduced-motion: reduce)');
+const fmt0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0, useGrouping: false });
+const fmt1 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1, useGrouping: false });
+const n = (v) => Number(v) || 0;
+const num = (v, f = fmt0) => `<span class="num">${f.format(n(v))}</span>`;
+const ico = (nome) => `<svg class="ico" aria-hidden="true"><use href="${ICONES}#i-${nome}"/></svg>`;
+const ESTADOS = { healthy: ['Estável', false], degraded: ['Instável', true], critical: ['Crítico', true], down: ['Fora do ar', true] };
+const TIPOS = { '4g': '4G', '5g': '5G', wifi: 'Wi-Fi', starlink: 'Starlink', ethernet: 'Cabo' };
+const RUMOS = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
+
+let streamers = [];
+const markers = {};      // id → L.marker
+const polylines = {};    // id → L.polyline
+const trails = {};       // id → [[lat, lng], ...]
+const assinaturas = {};  // id → nome|cor|seleção|lado do ícone atual
+let selecionado = null, detalheAberto = false, detalheId = null, carregado = false, enquadrado = false;
+let folhaLista = null, folhaDetalhe = null;
+
+// ---------------------------------------------------------------- relógio de Brasília
+const relogio = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+function updateClock() { $('relogio').textContent = `${relogio.format(new Date())} BRT`; }
+updateClock();
+setInterval(updateClock, 15000);
+
+// ---------------------------------------------------------------- mapa
+const map = L.map('map', { zoomControl: false, zoomSnap: 0.25 }).setView([-14.5, -52], movel.matches ? 3.5 : 4.5);
+map.attributionControl.setPrefix(false);
+fetch('/api/map').then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((cfg) => {
+  const ok = (v) => typeof v === 'string' && v.trim() !== '';
+  L.tileLayer(ok(cfg?.tile_url) ? cfg.tile_url : OSM_TILES, {
+    maxZoom: 19, attribution: ok(cfg?.attribution) ? cfg.attribution : OSM_ATTR,
+  }).addTo(map);
+});
+$('zoom-in').addEventListener('click', () => map.zoomIn());
+$('zoom-out').addEventListener('click', () => map.zoomOut());
+$('enquadrar').addEventListener('click', () => enquadrar(true));
+map.on('moveend', () => desenharMapa(streamers));
+
+// Sem posição pública (privado, sem GPS ou sem fix em 0,0) não há marcador.
+function publicLatLng(streamer) {
+  if (streamer.location_public === false || !streamer.gps) return null;
+  const lat = Number(streamer.gps.lat), lng = Number(streamer.gps.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  return [lat, lng];
+}
+
+function removeFromMap(id) {
+  if (markers[id]) map.removeLayer(markers[id]);
+  if (polylines[id]) map.removeLayer(polylines[id]);
+  delete markers[id];
+  delete polylines[id];
+  delete trails[id];
+  delete assinaturas[id];
+}
+
+// Quanto do mapa os painéis cobrem: enquadrar e centralizar no espaço que sobra.
+function areaLivre() {
+  const topo = $('topo').offsetHeight;
+  if (movel.matches) {
+    const vis = Math.max(folhaLista ? folhaLista.alturas()[folhaLista.nivel()] : 0,
+      folhaDetalhe ? folhaDetalhe.alturas()[folhaDetalhe.nivel()] : 0);
+    return { tl: [24, topo + 40], br: [72, vis + 24] };
+  }
+  // computador: o maior retângulo livre entre os painéis, embaixo da lista ou embaixo da telemetria
+  const { x: W, y: H } = map.getSize(), l = $('lista').getBoundingClientRect();
+  const d = $('detalhe').hidden ? null : $('detalhe').getBoundingClientRect();
+  const dir = Math.min(d ? d.left : W, $('controles').getBoundingClientRect().left) - 16;
+  const rets = [[l.right + 16, topo + 32, dir, H - 56], [24, l.bottom + 16, dir, H - 56]];
+  if (d) rets.push([l.right + 16, d.bottom + 16, $('controles').getBoundingClientRect().left - 16, H - 56]);
+  const area = (r) => Math.max(0, r[2] - r[0]) * Math.max(0, r[3] - r[1]);
+  const [x0, y0, x1, y1] = rets.reduce((a, r) => (area(r) > area(a) ? r : a));
+  return { tl: [x0, y0], br: [W - x1, H - y1] };
+}
+
+function enquadrar(animar) {
+  const pts = Object.values(trails).flat();
+  if (!pts.length) { map.setView([-14.5, -52], movel.matches ? 3.5 : 4.5, { animate: false }); return; }
+  const a = areaLivre();
+  map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: a.tl, paddingBottomRight: a.br, maxZoom: 12, animate: animar && !reduz.matches });
+}
+
+function irAte(ll, manterZoom) {
+  const a = areaLivre(), size = map.getSize();
+  const z = manterZoom ? map.getZoom() : Math.max(map.getZoom(), 12);
+  // centraliza o conjunto pino + etiqueta, não só o pino, no espaço livre
+  const off = L.point(size.x / 2 - (a.tl[0] + size.x - a.br[0]) / 2 + etiqueta() / 2, size.y / 2 - (a.tl[1] + size.y - a.br[1]) / 2);
+  const alvo = map.unproject(map.project(ll, z).add(off), z);
+  if (reduz.matches) map.setView(alvo, z, { animate: false });
+  else map.flyTo(alvo, z, { duration: 0.8 });
+}
+
+function marcadorHTML(s, cor, sel, esq) {
+  const g = s.gps || {};
+  return `<div class="marcador${sel ? ' sel' : ''}${esq ? ' esq' : ''}" style="--cor:${cor}">`
+    + `<svg class="marcador-pino" viewBox="0 0 32 32" style="transform:rotate(${n(g.heading) - 90}deg)" aria-hidden="true"><use href="${ICONES}#pino-rato"/></svg>`
+    + `<span class="marcador-etiqueta"><span class="marcador-ponto"></span><span class="marcador-nome">${esc(s.name)}</span>`
+    + `<span class="num">${fmt0.format(n(g.speed_kmh))}</span></span></div>`;
+}
+
+function desenharMapa(list) {
+  const present = new Set(list.map((s) => s.id));
+  Object.keys(markers).forEach((id) => { if (!present.has(id)) removeFromMap(id); });
+  // se a etiqueta passaria dos controles ou da telemetria, ela vai para o lado esquerdo do pino
+  const limite = map.getSize().x - areaLivre().br[0] - etiqueta();
+  for (const s of list) {
+    const ll = publicLatLng(s);
+    if (!ll) { removeFromMap(s.id); continue; }
+    const cor = RatoNetUI.color(s.color);
+    const trail = trails[s.id] || (trails[s.id] = []);
+    const last = trail[trail.length - 1];
+    if (!last || last[0] !== ll[0] || last[1] !== ll[1]) {
+      trail.push(ll);
+      if (trail.length > MAX_TRAIL_POINTS) trail.shift();
+    }
+    const linha = polylines[s.id];
+    if (linha) {
+      linha.setLatLngs(trail);
+      if (linha.options.color !== cor) linha.setStyle({ color: cor });
+    } else {
+      polylines[s.id] = L.polyline(trail, { color: cor, weight: 3, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+    }
+    const x = map.latLngToContainerPoint(ll).x;
+    const sel = s.id === selecionado, esq = x > limite && x > map.getSize().x / 2;
+    const icone = () => L.divIcon({ className: 'marcador-wrap', html: marcadorHTML(s, cor, sel, esq), iconSize: [0, 0], iconAnchor: [0, 0] });
+    const sig = [s.name, cor, sel, esq].join('|');
+    let m = markers[s.id];
+    if (!m) {
+      m = markers[s.id] = L.marker(ll, { icon: icone(), keyboard: false, title: s.name }).addTo(map);
+      m.on('click', () => selecionar(s.id, { abrir: true, voar: movel.matches, manterZoom: true }));
+    } else {
+      m.setLatLng(ll);
+      if (assinaturas[s.id] !== sig) {
+        // perfil (nome, cor) ou seleção mudou: troca o ícone; o rastro continua
+        m.options.title = s.name;
+        m.setIcon(icone());
+      } else {
+        // só velocidade e rumo: atualiza no lugar
+        const el = m.getElement();
+        const vel = el && el.querySelector('.marcador-etiqueta .num');
+        const pino = el && el.querySelector('.marcador-pino');
+        if (vel) vel.textContent = fmt0.format(n(s.gps.speed_kmh));
+        if (pino) pino.style.transform = `rotate(${n(s.gps.heading) - 90}deg)`;
+      }
+    }
+    m.setZIndexOffset(sel ? 1000 : 0);
+    assinaturas[s.id] = sig;
+  }
+  RatoUI.separarEtiquetas($('map'));  // etiquetas que se cruzam viram de lado, encolhem ou somem
+}
+
+// ---------------------------------------------------------------- lista e telemetria
+const atual = () => streamers.find((s) => s.id === selecionado) || null;
+const ordenar = (list) => [...list].sort((a, b) => (!!b.is_live - !!a.is_live) || (!!publicLatLng(b) - !!publicLatLng(a)));
+const cidade = (s) => String(s.location_name || '').split(',').slice(-2).join(',').trim();
+const selo = (s) => (s.is_live ? '<span class="selo selo-vivo">Ao vivo</span>' : '<span class="selo selo-off">Offline</span>');
+
+// Só a inicial, como no admin: a foto é URL de terceiro escolhida pelo streamer, e baixá-la aqui entregaria
+// IP, navegador e horário de cada visitante a quem controla essa URL (pixel de rastreio).
+function avatarHTML(s, cor, classe) {
+  return `<span class="${classe}" style="--cor:${cor};--cor-texto:${RatoUI.corDoTexto(cor)}" aria-hidden="true">${esc(RatoUI.iniciais(s.name))}</span>`;
+}
+
+// Leva de ao conteúdo de para mexendo só no que mudou (texto, atributo, nó que entrou ou saiu): o botão focado
+// continua o mesmo nó e o leitor de tela não relê a linha a cada telemetria. Filho com data-id (o dele ou o do
+// primeiro filho, como <li><button data-id>) casa pela chave; o resto, pela posição.
+function remendar(de, para) {
+  const chave = (x) => (x.nodeType === 1 ? x.dataset.id ?? x.firstElementChild?.dataset?.id : undefined);
+  const velhos = [...de.childNodes], porChave = new Map(velhos.map((x) => [chave(x), x])), usados = new Set();
+  const pares = [...para.childNodes].map((nb, i) => {
+    const k = chave(nb), v = k != null ? porChave.get(k) : velhos[i];
+    const ok = v && !usados.has(v) && v.nodeName === nb.nodeName && chave(v) == k;  // == : null e undefined são "sem chave"
+    if (ok) usados.add(v);
+    return [nb, ok ? v : null];
+  });
+  velhos.forEach((x) => { if (!usados.has(x)) x.remove(); });  // sai antes: quem fica não precisa mudar de lugar
+  pares.forEach(([nb, na], i) => {
+    if (!na) na = nb;
+    else if (na.nodeType !== 1) { if (na.data !== nb.data) na.data = nb.data; }
+    else {
+      for (const { name } of [...na.attributes]) if (!nb.hasAttribute(name)) na.removeAttribute(name);
+      for (const { name, value } of nb.attributes) if (na.getAttribute(name) !== value) na.setAttribute(name, value);
+      remendar(na, nb);
+    }
+    if (de.childNodes[i] !== na) de.insertBefore(na, de.childNodes[i] || null);
+  });
+}
+
+// Troca o HTML só se mudou (a telemetria chega a cada segundo). O foco só é refeito se o item focado
+// mudou de lugar na lista ou foi trocado: aí volta uma vez ao mesmo item.
+function trocarHTML(el, html) {
+  if (el.ratoHTML === html) return false;
+  const ativo = el.contains(document.activeElement) ? document.activeElement : null;
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  remendar(el, t.content);
+  el.ratoHTML = html;
+  if (ativo && document.activeElement !== ativo) {
+    const chave = ativo.dataset.id ?? ativo.getAttribute('href');
+    const alvo = ativo.isConnected ? ativo
+      : [...el.querySelectorAll('[data-id], a[href]')].find((x) => (x.dataset.id ?? x.getAttribute('href')) === chave);
+    if (alvo) alvo.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+function linhaHTML(s) {
+  const cor = RatoNetUI.color(s.color), ll = publicLatLng(s), h = s.health || {};
+  const nota = s.is_live && ESTADOS[h.state] ? Math.max(0, Math.min(100, Math.round(n(h.score)))) : null;
+  const alerta = s.is_live ? { degraded: '<span class="selo selo-instavel">Instável</span>', critical: '<span class="selo selo-critico">Crítico</span>' }[h.state] || '' : '';
+  const sub = ll ? `${ico('pino')}<span>${esc(cidade(s) || 'Local sem nome')}</span>`
+    : s.is_live ? `${ico('pino-off')}<span>Sem posição pública</span>` : '';
+  const lado = nota === null
+    ? '<span class="linha-lado"><span class="sr">Sem dados de saúde</span><span class="num" aria-hidden="true">–</span><span class="barra-mini"></span></span>'
+    : `<span class="linha-lado"><span class="sr">Saúde do vídeo: </span><span class="num">${nota}</span><span class="sr"> de 100</span><span class="barra-mini" style="--valor:${nota}"></span></span>`;
+  return `<li><button type="button" class="linha" data-id="${esc(s.id)}" aria-pressed="${s.id === selecionado}" title="${esc(s.name)}">`
+    + avatarHTML(s, cor, 'avatar')
+    + `<span class="linha-txt"><span class="linha-titulo">${esc(s.name)}</span>`
+    + `<span class="linha-meta">${selo(s)}${alerta}${s.is_crown ? '<span class="selo">Destaque</span>' : ''}`
+    + `${ll ? `<span>${num(s.gps.speed_kmh)} km/h</span>` : ''}</span>`
+    + `${sub ? `<span class="linha-sub">${sub}</span>` : ''}</span>${lado}</button></li>`;
+}
+
+// o título da seção já diz "Ao vivo agora": uma frase só, a do que vai aparecer
+const VAZIO = `<li class="vazio"><svg class="vazio-simbolo" viewBox="0 0 32 32" aria-hidden="true"><use href="${ICONES}#pino-rato"/></svg>`
+  + '<p>Quando um streamer ligar o RatoNet, ele aparece aqui e no mapa, com velocidade, conexões e saúde do vídeo.</p></li>';
+
+function desenharLista(list) {
+  $('lista-colunas').hidden = !list.length;
+  trocarHTML($('streamer-list'), list.length ? ordenar(list).map(linhaHTML).join('') : VAZIO);
+}
+
+function rotuloRede(url) {
+  const u = new URL(url);
+  return (u.hostname.replace(/^www\./, '') + u.pathname).replace(/\/$/, '');
+}
+
+function topoHTML(s) {
+  const h = s.health || {}, est = s.is_live && ESTADOS[h.state];
+  const video = est ? `<span>vídeo ${est[0].toLowerCase()}</span>` : s.is_live ? '<span>sem dados do vídeo</span>' : '';
+  return avatarHTML(s, RatoNetUI.color(s.color), 'avatar grande')
+    + `<div><h2 id="detalhe-nome">${esc(s.name)}</h2><p class="linha-meta">${selo(s)}${video}${s.is_crown ? '<span class="selo">Destaque</span>' : ''}</p></div>`;
+}
+
+function corpoHTML(s) {
+  const ll = publicLatLng(s), g = s.gps || {}, h = s.health || {}, hw = s.hardware;
+  const est = s.is_live && ESTADOS[h.state];
+  const links = (Array.isArray(s.network_links) ? s.network_links : []).filter(Boolean);
+  const ativos = links.filter((l) => l.connected);
+  const redes = (Array.isArray(s.socials) ? s.socials : []).map((x) => RatoNetUI.safeURL(x)).filter(Boolean);
+  const rumo = ((n(g.heading) % 360) + 360) % 360;
+  const nota = Math.max(0, Math.min(100, Math.round(n(h.score))));
+
+  const local = ll
+    ? `<p class="detalhe-local">${ico('pino')}<span>${esc(s.location_name || 'Local sem nome')}</span></p>`
+    : `<p class="detalhe-local">${ico('pino-off')}<span>${!s.is_live ? 'Sem posição: a live não está no ar.'
+      : s.location_public === false ? 'Sem posição pública: o streamer escondeu a localização.' : 'Sem posição pública: GPS sem sinal agora.'}</span></p>`;
+
+  const vel = ll ? `<section class="bloco" aria-label="Velocidade e rumo"><div class="vel">
+      <p class="numero-grande">${num(g.speed_kmh)}<span class="unidade">km/h</span></p>
+      <p class="rumo"><span class="bussola"><svg viewBox="0 0 32 32" style="transform:rotate(${rumo - 90}deg)" aria-hidden="true"><use href="${ICONES}#pino-rato"/></svg></span>
+        <span><span class="sr">Rumo </span><b>${RUMOS[Math.round(rumo / 45) % 8]}</b> ${num(rumo)}° · alt. ${num(g.altitude_m)} m</span></p>
+    </div></section>` : '';
+
+  const saude = `<section class="bloco" aria-labelledby="t-saude">
+      <h3 class="bloco-titulo" id="t-saude">Saúde do vídeo${est ? ` <span>${num(n(h.bitrate_kbps) / 1000, fmt1)} Mbps</span>` : ''}</h3>
+      ${est ? `<div class="saude-linha"><span class="h3 saude-estado">${est[1] ? ico('alerta') : ''}${est[0]}</span>
+        <span class="numero-grande medio">${num(nota)}<span class="unidade">/ 100</span></span></div>
+        <div class="medidor" role="meter" aria-label="Saúde do vídeo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${nota}" style="--valor:${nota}"></div>
+        ${h.message ? `<p class="legenda texto-2">${esc(h.message)}</p>` : ''}`
+      : '<p><span class="selo">Sem dados</span></p><p class="legenda texto-2">Nenhum vídeo chegando ao servidor agora.</p>'}
+    </section>`;
+
+  const conexoes = links.length ? `<section class="bloco" aria-labelledby="t-conexoes">
+      <h3 class="bloco-titulo" id="t-conexoes">Conexões <span>${ativos.length} de ${links.length} ${links.length === 1 ? 'ativa' : 'ativas'}</span></h3>
+      <div class="barra-links" aria-hidden="true">${ativos.map((l, i) => `<i class="tom-${i % 4 + 1}" style="flex:${Math.max(n(l.bandwidth_mbps), 1)}"></i>`).join('')}</div>
+      <ul class="links" role="list"><li class="cab" aria-hidden="true"><span></span><span>Link</span><span>RTT</span><span>Perda</span></li>${links.map((l) => {
+        const i = ativos.indexOf(l);
+        return `<li${l.connected ? '' : ' class="off"'}><span class="amostra ${l.connected ? `tom-${i % 4 + 1}` : 'off'}"></span>`
+          + `<span>${esc(TIPOS[l.type] || l.type || 'Rede')} · ${esc(l.interface)}</span>`
+          + (l.connected ? `<span>${num(l.rtt_ms)} ms</span><span><span class="sr">perda </span>${num(l.packet_loss_pct, fmt1)}%</span>` : '<span class="desc">desconectado</span>')
+          + '</li>';
+      }).join('')}</ul>
+    </section>` : '';
+
+  const aparelho = hw ? `<section class="bloco" aria-labelledby="t-aparelho">
+      <h3 class="bloco-titulo" id="t-aparelho">Aparelho</h3>
+      <dl class="dados">
+        <div><dt>Bateria</dt><dd>${hw.battery_percent == null ? 'Sem dados' : `${hw.battery_charging ? 'carregando · ' : ''}${num(hw.battery_percent)}%`}</dd></div>
+        <div><dt>CPU</dt><dd>${num(hw.cpu_percent)}%</dd></div>
+        ${n(hw.cpu_temp_c) > 0 ? `<div><dt>Temperatura</dt><dd>${num(hw.cpu_temp_c)} °C</dd></div>` : ''}
+        ${ll && g.fix && g.fix !== 'none' ? `<div><dt>GPS</dt><dd>${esc(String(g.fix).toUpperCase())} · ${num(g.satellites)} ${n(g.satellites) === 1 ? 'satélite' : 'satélites'}</dd></div>` : ''}
+      </dl>
+    </section>` : '';
+
+  const redesHTML = redes.length ? `<section class="bloco" aria-labelledby="t-redes">
+      <h3 class="bloco-titulo" id="t-redes">Redes</h3>
+      <ul class="redes" role="list">${redes.map((u) => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow ugc">`
+        + `<span>${esc(rotuloRede(u))}</span>${ico('externo')}<span class="sr"> (abre em nova aba)</span></a></li>`).join('')}</ul>
+    </section>` : '';
+
+  return local + vel + saude + conexoes + aparelho + redesHTML;
+}
+
+function desenharDetalhe() {
+  const s = atual();
+  if (!s) return;
+  trocarHTML($('detalhe-topo'), topoHTML(s));
+  trocarHTML($('detalhe-corpo'), corpoHTML(s));
+  if (detalheId !== s.id) {
+    detalheId = s.id;
+    $('detalhe-corpo').scrollTop = 0;
+    if (!reduz.matches) {
+      [$('detalhe-topo'), $('detalhe-corpo')].forEach((el) => el.animate(
+        [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 220, easing: 'cubic-bezier(.23, 1, .32, 1)' }));
+    }
+  }
+}
+
+// Computador largo: painel fixo. De 768 a 1179: gaveta. Celular: folha (0, 62% ou tela toda).
+function aplicarDetalhe(pular = false) {
+  if (!folhaDetalhe) return;
+  const tem = !!atual(), det = $('detalhe');
+  if (movel.matches) {
+    det.hidden = false;
+    const alvo = tem && detalheAberto ? 1 : 0;
+    if (pular) folhaDetalhe.pular(alvo);
+    else if (folhaDetalhe.nivel() !== alvo) folhaDetalhe.ir(alvo);
+  } else {
+    det.hidden = !tem || (!largo.matches && !detalheAberto);
+  }
+}
+
+function fecharDetalhe() {
+  const voltar = $('detalhe').contains(document.activeElement);
+  detalheAberto = false;
+  aplicarDetalhe();
+  const linha = selecionado && $('streamer-list').querySelector(`.linha[data-id="${CSS.escape(selecionado)}"]`);
+  if (voltar && linha) linha.focus({ preventScroll: true });
+}
+
+function selecionar(id, { abrir = false, voar = false, manterZoom = false, teclado = false } = {}) {
+  selecionado = id;
+  if (abrir) detalheAberto = true;
+  renderStreamers(streamers);
+  aplicarDetalhe();
+  const s = atual(), ll = s && publicLatLng(s);
+  if (voar && ll) irAte(ll, manterZoom);
+  if (abrir && teclado && !largo.matches) $('detalhe-fechar').focus();
+}
+
+// ---------------------------------------------------------------- cabeçalho
+function updateTelemetry(list) {
+  const vivos = list.filter((s) => s.is_live).length, total = list.length;
+  const quem = `${fmt0.format(total)} ${total === 1 ? 'streamer' : 'streamers'}`;
+  $('contagem').innerHTML = vivos
+    ? `<span class="ponto-vivo" aria-hidden="true"></span><span><b class="num">${fmt0.format(vivos)}</b> ao vivo</span>`
+    : '<span>Ninguém ao vivo</span>';
+  $('lista-sub').hidden = !total;  // lista vazia: o .vazio já diz
+  $('lista-sub').textContent = vivos ? `${fmt0.format(vivos)} ao vivo de ${quem}` : `${quem}, ninguém ao vivo`;
+}
+
+// ---------------------------------------------------------------- renderização
+function renderStreamers(streamerList) {
+  const list = streamerList || [];
+  carregado = true;
+  $('lista-pe').hidden = false;
+  if (!list.some((s) => s.id === selecionado)) {
+    // o selecionado saiu: escolhe o primeiro ao vivo com posição e fecha a gaveta
+    const o = ordenar(list);
+    selecionado = (o.find((s) => s.is_live && publicLatLng(s)) || o[0] || {}).id ?? null;
+    detalheAberto = false;
+    aplicarDetalhe();
+  }
+  updateTelemetry(list);
+  desenharLista(list);
+  desenharMapa(list);
+  desenharDetalhe();
+  if (!enquadrado && Object.keys(trails).length) { enquadrado = true; enquadrar(false); }
+}
+
+// Junta as mensagens num render a cada 100 ms. setTimeout, não requestAnimationFrame:
+// em aba escondida o rAF para e o rastro perderia os pontos.
+let renderPending = false;
+function scheduleRender() {
+  if (renderPending) return;
+  renderPending = true;
+  setTimeout(() => { renderPending = false; renderStreamers(streamers); }, 100);
+}
+
+// ---------------------------------------------------------------- conexão
+let ws = null;
+let wsReconnectTimer = null;
+let conexaoCaiu = false;
+
+const CONEXAO = {
+  connected: ['vivo', 'Tempo real'],
+  disconnected: ['alerta', 'Reconectando…'],
+  api_fallback: ['alerta', 'Sem tempo real'],
+};
+function updateBanner(state) {
+  const [marca, texto] = CONEXAO[state];
+  $('conexao').innerHTML = ico('alerta') + `<span>${texto}</span>`;
+  $('rodape-status').textContent = texto;
+  // no celular o topo só mostra o estado quando há problema; aí a contagem cede o lugar
+  $('conexao').hidden = marca === 'vivo';
+  $('contagem').classList.toggle('esconder-celular', marca !== 'vivo');
+  if (state === 'disconnected' && !conexaoCaiu) {
+    conexaoCaiu = true;
+    RatoUI.toast('Sem conexão com o servidor. Tentando de novo a cada 3 segundos.', { tipo: 'erro' });
+  } else if (state === 'connected' && conexaoCaiu) {
+    conexaoCaiu = false;
+    RatoUI.toast('Conexão de volta. Dados em tempo real.', { tipo: 'ok' });
+  }
+}
+
+function connectWebSocket() {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${protocol}//${location.host}/ws/dashboard`);
+  ws.onopen = () => updateBanner('connected');
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      const d = msg.data || {};
+      if (msg.type === 'full_sync' && Array.isArray(d.streamers)) {
+        streamers = d.streamers;
+        scheduleRender();
+      } else if ((msg.type === 'streamer_update' || msg.type === 'streamer_online') && d.streamer) {
+        const id = msg.type === 'streamer_update' ? (d.streamer_id ?? d.streamer.id) : d.streamer.id;
+        const idx = streamers.findIndex((s) => s.id === id);
+        if (idx !== -1) streamers[idx] = d.streamer;
+        else streamers.push(d.streamer);
+        scheduleRender();
+      } else if (msg.type === 'streamer_offline' && d.streamer_id) {
+        streamers = streamers.filter((s) => s.id !== d.streamer_id);
+        scheduleRender();
+      }
+    } catch (e) {
+      console.warn('[RatoNet] Mensagem inválida do servidor:', e);
+    }
+  };
+  // 1013 (lotado ou cliente lento) e queda de rede: tenta de novo em 3 s, como antes
+  ws.onclose = () => {
+    updateBanner('disconnected');
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = setTimeout(connectWebSocket, 3000);
+  };
+  ws.onerror = () => ws.close();
+}
+
+// Reserva: REST, sem tempo real.
+async function fetchStreamersFromAPI() {
+  try {
+    const resp = await fetch('/api/streamers');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!Array.isArray(data)) throw new Error('Resposta inesperada');
+    const aoVivo = ws && ws.readyState === WebSocket.OPEN;
+    if (aoVivo && carregado) return;   // o tempo real já desenhou: ele manda, mesmo com a lista vazia
+    streamers = data;
+    renderStreamers(streamers);
+    if (data.length && !aoVivo) updateBanner('api_fallback');
+  } catch (e) {
+    if (carregado) return;
+    trocarHTML($('streamer-list'), `<li class="vazio">${ico('alerta')}<h3>Sem conexão com o servidor</h3>`
+      + '<p>Confira sua internet. A página tenta de novo sozinha.</p></li>');
+    $('lista-sub').textContent = 'Sem dados agora';
+    $('contagem').textContent = 'Sem dados';
+    $('lista-pe').hidden = false;
+  }
+}
+
+// ---------------------------------------------------------------- início
+$('streamer-list').addEventListener('click', (e) => {
+  const linha = e.target.closest('.linha');
+  if (linha) selecionar(linha.dataset.id, { abrir: true, voar: true, teclado: e.detail === 0 });
+});
+$('detalhe-fechar').addEventListener('click', fecharDetalhe);
+$('detalhe').addEventListener('folha:mudou', (e) => { detalheAberto = e.detail.nivel > 0; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && detalheAberto && !largo.matches) fecharDetalhe(); });
+[movel, largo].forEach((mq) => mq.addEventListener('change', () => { aplicarDetalhe(true); desenharMapa(streamers); }));
+
+document.addEventListener('DOMContentLoaded', () => {
+  // ui.js (defer) já rodou aqui; as funções são idempotentes
+  folhaLista = RatoUI.folha($('lista'));
+  folhaDetalhe = RatoUI.folha($('detalhe'));
+  aplicarDetalhe(true);
+  try {
+    connectWebSocket();
+  } catch (e) {
+    fetchStreamersFromAPI();
+  }
+  setTimeout(() => { if (streamers.length === 0) fetchStreamersFromAPI(); }, 3000);
+});
+</script>
 </body>
-
 </html>

@@ -1,102 +1,115 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-overlay>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RatoNet Overlay - Velocidade</title>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RatoNet · overlay de velocidade</title>
+<meta name="description" content="Overlay de velocidade, rumo e altitude da live para o OBS, com dados do RatoNet.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#120F0C">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/brand/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preload" href="/static/fonts/atkinson-hyperlegible-mono-var-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/barlow-semi-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    background: transparent;
-    font-family: 'JetBrains Mono', monospace;
-    color: #fff;
-  }
-  .container {
-    display: inline-flex;
-    flex-direction: column;
-    gap: 4px;
-    background: rgba(0, 0, 0, 0.7);
-    backdrop-filter: blur(10px);
-    border-radius: 12px;
-    padding: 16px 24px;
-    border: 1px solid rgba(255, 102, 0, 0.3);
-  }
-  .speed-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-  .speed-value {
-    font-size: 48px;
-    font-weight: 700;
-    color: #ff6600;
-    line-height: 1;
-  }
-  .speed-unit {
-    font-size: 16px;
-    color: rgba(255, 255, 255, 0.6);
-  }
-  .meta-row {
-    display: flex;
-    gap: 16px;
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.5);
-  }
-  .meta-row span { white-space: nowrap; }
+  .vel { display: inline-grid; gap: var(--e-8); max-width: 420px; }
+  .vel-linha { display: flex; align-items: flex-end; gap: var(--e-24); }
+  .vel-num { display: flex; align-items: baseline; gap: var(--e-8); transition: opacity var(--dur-media) var(--ease-out); }
+  .vel-rumo { display: grid; justify-items: center; gap: var(--e-4); }
+  /* a ponta do pino-rato aponta para o rumo; o giro é em volta do centro da cabeça (12; 18,25 de 32) */
+  .vel-pino { width: 40px; height: 40px; color: var(--cor-principal); transform-origin: 37.5% 57.03%; }
+  .vel-rumo b { font: 700 var(--texto-24)/1 var(--fonte-titulo); }
+  .vel-meta { display: flex; flex-wrap: wrap; gap: var(--e-4) var(--e-16); }
+  .vel-meta > :empty, .vel-meta:not(:has(> :not(:empty))) { display: none; }
+  /* sem dado: só o número apaga; a placa continua 85% para o texto seguir legível sobre vídeo claro */
+  .vel[data-estado="parado"] .vel-num { opacity: .6; }
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="speed-row">
-    <span id="speed" class="speed-value">0</span>
-    <span class="speed-unit">km/h</span>
+<section class="placa vel" id="placa" aria-label="Velocidade" data-estado="parado">
+  <div class="vel-linha">
+    <p class="vel-num"><span id="speed" class="placa-numero">–</span><span class="placa-unidade">km/h</span></p>
+    <div class="vel-rumo" id="rumo" hidden>
+      <svg class="vel-pino" id="pino" viewBox="0 0 32 32" aria-hidden="true"><use href="/static/icons/icons.svg#pino-rato"/></svg>
+      <b id="heading"></b>
+    </div>
   </div>
-  <div class="meta-row">
-    <span id="altitude"></span>
-    <span id="heading"></span>
-    <span id="sats"></span>
-  </div>
-</div>
+  <p class="placa-meta vel-meta"><span id="graus"></span><span id="altitude"></span><span id="sats"></span><span id="aviso">Conectando…</span></p>
+</section>
 
 <script>
 const params = new URLSearchParams(window.location.search);
 const STREAMER_ID = params.get('streamer_id') || '';
 const PULL_KEY = params.get('pull_key') || '';
-const API_BASE = window.location.origin;
+const DADOS = `/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`;
 const POLL_INTERVAL = 1500;
+const LINK_INVALIDO = 'Link do overlay inválido. Copie de novo no painel.';
 
+const $placa = document.getElementById('placa');
 const $speed = document.getElementById('speed');
-const $alt = document.getElementById('altitude');
+const $rumo = document.getElementById('rumo');
+const $pino = document.getElementById('pino');
 const $heading = document.getElementById('heading');
+const $graus = document.getElementById('graus');
+const $alt = document.getElementById('altitude');
 const $sats = document.getElementById('sats');
+const $aviso = document.getElementById('aviso');
 
 const DIRECTIONS = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
+const fmt = new Intl.NumberFormat('pt-BR', { useGrouping: false, maximumFractionDigits: 0 });
 
 function headingToDir(deg) {
-  const idx = Math.round(deg / 45) % 8;
-  return DIRECTIONS[idx];
+  return DIRECTIONS[Math.round(deg / 45) % 8];
 }
 
+// Sem dado confiável: traço no número e o motivo em palavra, nunca o último valor congelado.
+function aviso(texto) {
+  $speed.textContent = '–';
+  $rumo.hidden = true;
+  $graus.textContent = $alt.textContent = $sats.textContent = '';
+  $aviso.textContent = texto;
+  $placa.dataset.estado = 'parado';
+}
+
+function mostrar(data) {
+  if (!data.is_live || !data.gps) return aviso('Offline');
+  const { lat, lng, speed_kmh, altitude_m, heading, satellites } = data.gps;
+  if (lat === 0 && lng === 0) return aviso('Aguardando GPS');
+
+  const vel = Math.max(0, Number(speed_kmh) || 0);
+  $speed.textContent = fmt.format(vel);
+  // Parado, o navegador não dá rumo (manda 0): esconder em vez de mostrar "N" inventado.
+  const rumo = (Math.round(Number(heading) || 0) % 360 + 360) % 360;
+  $rumo.hidden = vel < 2;
+  $pino.style.transform = `rotate(${rumo - 90}deg)`;
+  $heading.textContent = headingToDir(rumo);
+  $graus.textContent = vel < 2 ? '' : `${rumo}°`;
+  // Altitude 0 e satélites 0 são "sem dado" (a PWA manda 0 quando o aparelho não informa).
+  $alt.textContent = altitude_m ? `alt. ${fmt.format(altitude_m)} m` : '';
+  $sats.textContent = satellites > 0 ? `${fmt.format(satellites)} ${satellites === 1 ? 'satélite' : 'satélites'}` : '';
+  $aviso.textContent = '';
+  $placa.dataset.estado = 'ok';
+}
+
+let falhas = 0;
 async function poll() {
+  let espera = POLL_INTERVAL;
   try {
-    const res = await fetch(
-      `${API_BASE}/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!data.is_live || !data.gps) return;
-
-    const { speed_kmh, altitude_m, heading, satellites } = data.gps;
-    $speed.textContent = Math.round(speed_kmh);
-    $alt.textContent = `ALT ${Math.round(altitude_m)}m`;
-    $heading.textContent = headingToDir(heading);
-    $sats.textContent = `${satellites} SAT`;
-  } catch (e) { /* silencioso */ }
+    const res = await fetch(DADOS, { cache: 'no-store' });
+    if ([401, 404, 422].includes(res.status)) { aviso(LINK_INVALIDO); espera = 30000; }
+    else if (!res.ok) throw new Error(String(res.status));
+    else { falhas = 0; mostrar(await res.json()); }
+  } catch (e) {
+    if (++falhas >= 3) aviso('Sem conexão com o RatoNet');
+  }
+  setTimeout(poll, espera);
 }
 
-setInterval(poll, POLL_INTERVAL);
-poll();
+if (STREAMER_ID && PULL_KEY) poll(); else aviso(LINK_INVALIDO);
 </script>
 </body>
 </html>
