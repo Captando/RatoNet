@@ -1,3 +1,12 @@
+{
+    # Com a rede do host, a API de admin (localhost:2019) ficaria aberta a todo o host.
+    admin off
+}
+
 {$RATONET_DOMAIN} {
-    reverse_proxy ratonet:8000
+    header Strict-Transport-Security "max-age=31536000"
+    request_body {
+        max_size 1MB
+    }
+    reverse_proxy 127.0.0.1:8000
 }

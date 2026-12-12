@@ -1,4 +1,4 @@
-"""Browser regressions for stored HTML injection and durable GPS delivery."""
+"""Browser regressions for HTML injection, key handling, durable GPS delivery and map privacy."""
 
 import functools
 import json
@@ -13,6 +13,26 @@ import pytest
 playwright = pytest.importorskip('playwright.sync_api')
 pytestmark = pytest.mark.skipif(os.environ.get('RATONET_BROWSER_TEST') != '1',
                                 reason='Set RATONET_BROWSER_TEST=1 and install Chromium')
+
+FAKE_WEBSOCKET = '''
+window.__sockets = [];
+window.WebSocket = class {
+  static OPEN = 1;
+  static CLOSING = 2;
+  constructor(url) { this.url = url; this.sent = []; this.readyState = 0; window.__sockets.push(this); }
+  send(data) { this.sent.push(data); }
+  close() {}
+};
+'''
+
+# O Leaflet do CDN é bloqueado pelo teste (e pela SRI); este stub cobre só o que o dashboard usa.
+FAKE_LEAFLET = '''
+window.L = (() => {
+  const layer = () => ({ addTo() { return this; }, setLatLng() {}, setLatLngs() {} });
+  const map = { setView() { return this; }, invalidateSize() {}, zoomIn() {}, zoomOut() {}, removeLayer() {} };
+  return { map: () => map, tileLayer: layer, polyline: layer, marker: layer, divIcon: () => ({}) };
+})();
+'''
 
 
 @pytest.fixture(scope='module')
@@ -44,8 +64,6 @@ def browser_page(web_origin):
         def block_external(route):
             if route.request.url.startswith(web_origin):
                 route.continue_()
-            elif 'tailwindcss' in route.request.url:
-                route.fulfill(body='window.tailwind = {};', content_type='application/javascript')
             else:
                 route.fulfill(body='', content_type='text/plain')
         page.route('**/*', block_external)
@@ -68,14 +86,20 @@ def test_pending_registration_is_text_in_admin(browser_page, web_origin):
     page.wait_for_function("document.getElementById('streamers-table').textContent.includes('<img')")
     assert page.locator('#streamers-table').inner_text().count(payload) == 2
     assert page.locator('#streamers-table [onerror]').count() == 0
+    assert page.locator('#streamers-table img').count() == 0  # avatar pendente não é carregado
     assert page.evaluate('window.__xss || 0') == 0
+    assert page.evaluate("[sessionStorage.getItem('ratonet_admin_token'), "
+                         "localStorage.getItem('ratonet_admin_token')]") == ['fake-admin-token', None]
 
 
 def test_profile_and_destinations_do_not_inject_attributes(browser_page, web_origin):
     page = browser_page
     payload = '"><img src=x onerror="window.__xss=1">'
     profile = {'id': 'test-id', 'name': 'Test', 'pull_key': 'pk_test', 'socials': [payload]}
+    seen = []
     def api(route):
+        if route.request.url.startswith(web_origin):
+            seen.append((route.request.url, route.request.headers.get('authorization')))
         path = urlsplit(route.request.url).path
         data = profile if path == '/api/me' else {}
         if path == '/api/me/destinations/full':
@@ -90,6 +114,7 @@ def test_profile_and_destinations_do_not_inject_attributes(browser_page, web_ori
     assert page.locator('.dest-url').input_value() == payload
     assert page.locator('#pf-socials img, #dest-list img').count() == 0
     assert page.evaluate('window.__xss || 0') == 0
+    assert seen and all(auth == 'Bearer fake-api-key' and 'fake-api-key' not in url for url, auth in seen)
 
 
 def test_offline_queue_survives_reload_and_failed_retry(browser_page, web_origin):
@@ -102,9 +127,68 @@ def test_offline_queue_survives_reload_and_failed_retry(browser_page, web_origin
     assert page.evaluate('(async () => (await gpsQueue.list()).length)()') == 1
     page.evaluate("window.fetch = async () => { throw new Error('offline'); }; tracking = true; flushQueue()")
     assert page.evaluate('(async () => (await gpsQueue.list()).length)()') == 1
-    page.evaluate("window.fetch = async () => ({ok: true, json: async () => ({accepted: true})}); flushQueue()")
+    page.evaluate("window.fetch = async (url, opts) => { window.__sent = [url, opts.headers.Authorization];"
+                  " return {ok: true, json: async () => ({accepted: true})}; }; flushQueue()")
     assert page.evaluate('(async () => (await gpsQueue.list()).length)()') == 0
     assert page.evaluate('pointsSent') == 1
+    url, auth = page.evaluate('window.__sent')
+    assert 'fake-key' not in url and auth == 'Bearer fake-key'
+
+
+def test_pwa_websocket_sends_key_as_first_message(browser_page, web_origin):
+    page = browser_page
+    creds = {'serverUrl': web_origin, 'streamerId': 'gps-test', 'apiKey': 'fake-key', 'name': 'GPS'}
+    page.add_init_script(f"localStorage.setItem('ratonet_creds', {json.dumps(json.dumps(creds))});"
+                         + FAKE_WEBSOCKET)
+    page.goto(web_origin + '/pwa/tracker.html')
+    page.evaluate('tracking = true; connectWS(); __sockets[0].onopen()')
+    assert page.evaluate('__sockets[0].url').endswith('/ws/field/gps-test?source=gps')
+    assert json.loads(page.evaluate('__sockets[0].sent[0]')) == {'type': 'auth', 'key': 'fake-key'}
+
+
+def test_queue_drops_points_older_than_a_day(browser_page, web_origin):
+    page = browser_page
+    page.goto(web_origin + '/pwa/')
+    page.add_script_tag(url=web_origin + '/pwa/queue.js')
+    assert page.evaluate('''async () => {
+      const q = new GPSQueue('expiry');
+      const day = 24 * 60 * 60 * 1000, realNow = Date.now;
+      await q.add({recorded_at: new Date(realNow() - day - 1000).toISOString()});
+      await q.add({recorded_at: new Date(realNow()).toISOString()});
+      const fresh = (await q.list()).length;
+      Date.now = () => realNow() + day + 1000;
+      const expired = (await q.list()).length;
+      Date.now = realNow;
+      return [fresh, expired, (await q.list()).length];
+    }''') == [1, 0, 0]
+
+
+def test_dashboard_plots_only_public_positions(browser_page, web_origin):
+    page = browser_page
+    page.add_init_script(FAKE_WEBSOCKET + FAKE_LEAFLET)
+    page.route('**/api/**', lambda route: route.fulfill(json=[]))
+    page.goto(web_origin + '/')
+    live = {'color': '#ff6600', 'is_live': True, 'socials': []}
+    public = {**live, 'id': 'pub', 'name': 'Publico', 'gps': {'lat': -23.5, 'lng': -46.6}, 'location_public': True}
+    private = {**live, 'id': 'priv', 'name': 'Privado', 'gps': None, 'location_name': None, 'location_public': False}
+    no_fix = {**live, 'id': 'nofix', 'name': 'SemFix', 'gps': {'lat': 0, 'lng': 0}, 'location_public': True}
+    offline = {'id': 'off', 'name': 'Desligado', 'color': '#ff6600', 'is_live': False}  # formato do REST
+    send = lambda msg: page.evaluate('m => ws.onmessage({data: JSON.stringify(m)})', msg)
+    markers = lambda: page.evaluate('Object.keys(markers)')
+
+    send({'type': 'full_sync', 'data': {'streamers': [public, private, no_fix, offline]}})
+    page.wait_for_function("document.getElementById('streamer-list').textContent.includes('Desligado')")
+    assert markers() == ['pub']
+
+    send({'type': 'full_sync', 'data': {'streamers': [private]}})
+    page.wait_for_function('Object.keys(markers).length === 0')
+    assert page.evaluate('Object.keys(trails).length') == 0
+
+    send({'type': 'full_sync', 'data': {'streamers': [public]}})
+    page.wait_for_function('Object.keys(markers).length === 1')
+    hidden = {**public, 'gps': None, 'location_public': False}
+    send({'type': 'streamer_update', 'data': {'streamer_id': 'pub', 'streamer': hidden}})
+    page.wait_for_function('Object.keys(markers).length === 0')
 
 
 def test_queue_is_scoped_per_streamer(browser_page, web_origin):

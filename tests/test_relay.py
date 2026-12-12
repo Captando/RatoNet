@@ -90,3 +90,61 @@ def test_health_requires_recent_real_frames():
     assert relay.health().state == HealthState.HEALTHY
     relay.last_frame_at -= 6
     assert relay.health().state == HealthState.DOWN
+
+
+async def test_relay_caps_destinations_and_skips_invalid(monkeypatch):
+    from unittest.mock import AsyncMock
+    from ratonet.dashboard.models import MAX_STREAM_DESTINATIONS
+    from ratonet.server.relay import RTMPRelay
+    monkeypatch.setattr(RTMPRelay, 'start', AsyncMock())
+    destinations = [{'platform': 'custom', 'rtmp_url': 'rtmp://ingest.example/live/bad|key'},
+                    {'platform': 'custom', 'rtmp_url': 'rtmp://127.0.0.1/live/key'},
+                    {'platform': 'twitch', 'rtmp_url': 'rtmp://live.twitch.tv/app/off', 'enabled': False}]
+    destinations += [{'platform': 'custom', 'rtmp_url': f'rtmp://ingest.example/live/{i}'} for i in range(10)]
+    mgr = StreamerRelayManager()
+    await mgr.start_for_streamer('s1', destinations, 9000, 'passphrase-123')
+    urls = mgr.relays['s1'].destinations
+    # Só os 5 primeiros contam: 2 inválidos e 1 desligado sobram 2 válidos.
+    assert urls == ['rtmp://ingest.example/live/0', 'rtmp://ingest.example/live/1']
+    assert MAX_STREAM_DESTINATIONS == 5
+
+
+async def test_relay_restart_backoff_resets_after_stable_run(monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from ratonet.server import relay as relay_module
+    relay = relay_module.RTMPRelay('test', [], 'srt://localhost:9000')
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+        relay._running = False
+
+    for launched_ago, expected in [(61, 2), (5, 15)]:
+        stdout = asyncio.StreamReader()
+        stdout.feed_eof()
+        relay._process = SimpleNamespace(stdout=stdout, wait=AsyncMock(return_value=1))
+        relay._restart_count, relay._running = 4, True
+        relay._launched_at = time.monotonic() - launched_ago
+        monkeypatch.setattr(relay_module.asyncio, 'sleep', fake_sleep)
+        await relay._supervise()
+        monkeypatch.undo()
+        assert delays[-1] == expected
+
+
+async def test_obs_reconnects_after_failure():
+    from unittest.mock import AsyncMock, MagicMock
+    from ratonet.server.health import StreamState
+    from ratonet.server.obs_controller import OBSController
+    obs = OBSController()
+    obs._client = MagicMock()
+    obs._client.set_current_program_scene.side_effect = ConnectionError('OBS caiu')
+    obs._connected = True
+    assert obs._switch_scene('BRB') is False
+    assert not obs.is_connected
+    obs.connect = AsyncMock(return_value=False)
+    await obs.on_state_change('s1', StreamState.HEALTHY, StreamState.DOWN, 0)
+    obs.connect.assert_awaited_once()
+    assert obs._fallback_timer is None

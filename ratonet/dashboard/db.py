@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -51,6 +52,12 @@ async def init_db(db_path: str = DB_PATH) -> None:
             WHERE pull_key IS NULL
         """)
         await db.commit()
+    # O arquivo guarda api_keys, pull_keys e stream keys em claro: só o dono do processo lê.
+    if db_path != ":memory:":
+        try:
+            os.chmod(db_path, 0o600)
+        except OSError:
+            pass
     log.info("Banco de dados inicializado: %s", db_path)
 
 
@@ -184,7 +191,7 @@ async def get_streamer_by_email(
     """Busca streamer por email."""
     async with aiosqlite.connect(db_path) as db:
         cursor = await db.execute(
-            "SELECT * FROM streamers WHERE email = ?", (email,)
+            "SELECT * FROM streamers WHERE lower(email) = lower(?)", (email,)
         )
         row = await cursor.fetchone()
         if row:
@@ -205,6 +212,23 @@ async def list_streamers(
             cursor = await db.execute("SELECT * FROM streamers ORDER BY created_at")
         rows = await cursor.fetchall()
         return [_row_to_dict(row, STREAMER_COLUMNS) for row in rows]
+
+
+async def count_streamers(approved_only: bool = False, db_path: str = DB_PATH) -> int:
+    """Conta streamers sem carregar as linhas."""
+    query = "SELECT COUNT(*) FROM streamers" + (" WHERE approved = 1" if approved_only else "")
+    async with aiosqlite.connect(db_path) as db:
+        cursor = await db.execute(query)
+        return (await cursor.fetchone())[0]
+
+
+async def rotate_key(streamer_id: str, column: str, db_path: str = DB_PATH) -> str:
+    """Gera nova api_key ou pull_key; a anterior deixa de valer na hora."""
+    new_key = {"api_key": _generate_api_key, "pull_key": _generate_pull_key}[column]()
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(f"UPDATE streamers SET {column} = ? WHERE id = ?", (new_key, streamer_id))
+        await db.commit()
+    return new_key
 
 
 async def update_streamer(

@@ -41,17 +41,21 @@ python -m ratonet.field.setup
 
 ## Execução
 
+O agente lê `FIELD_STREAMER_ID`, `FIELD_API_KEY` e `FIELD_SERVER_WS_URL` do `.env` (`chmod 600 .env`). Não passe `--key` na linha de comando: ela fica visível em `ps` para outros usuários.
+
 Modo telemetria:
 
 ```bash
-python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY
+python -m ratonet.field.main
 ```
 
 Modo telemetria + vídeo:
 
 ```bash
-python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY --video
+python -m ratonet.field.main --video
 ```
+
+O servidor precisa ser `wss://`. O agente recusa `ws://` fora de `localhost`, salvo com `--allow-insecure` (só em rede confiável). Se o servidor recusar a key (rotacionada ou inválida) ou o cadastro não estiver aprovado, o agente para em vez de reconectar: corrija o `.env` e reinicie.
 
 ## Dependências de sistema (fora do pip)
 

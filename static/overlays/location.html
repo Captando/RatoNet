@@ -59,7 +59,7 @@ const $location = document.getElementById('location');
 async function poll() {
   try {
     const res = await fetch(
-      `${API_BASE}/api/overlay/data/${STREAMER_ID}?pull_key=${PULL_KEY}`
+      `${API_BASE}/api/overlay/data/${encodeURIComponent(STREAMER_ID)}?pull_key=${encodeURIComponent(PULL_KEY)}`
     );
     if (!res.ok) return;
     const data = await res.json();

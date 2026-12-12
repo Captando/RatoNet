@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RatoNet - Admin</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="/static/vendor/tailwindcss-3.4.17.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 tailwind.config = {
@@ -131,7 +131,7 @@ async function doLogin() {
     const r = await fetch('/api/admin/streamers', { headers: { 'Authorization': `Bearer ${token}` } });
     if (!r.ok) throw new Error('Token invalido');
     TOKEN = token;
-    localStorage.setItem('ratonet_admin_token', token);
+    sessionStorage.setItem('ratonet_admin_token', token);
     allStreamers = await r.json();
     showPanel();
   } catch (e) {
@@ -140,10 +140,11 @@ async function doLogin() {
   }
 }
 
-function doLogout() { localStorage.removeItem('ratonet_admin_token'); location.reload(); }
+function doLogout() { sessionStorage.removeItem('ratonet_admin_token'); location.reload(); }
 
 window.addEventListener('DOMContentLoaded', async () => {
-  const saved = localStorage.getItem('ratonet_admin_token');
+  localStorage.removeItem('ratonet_admin_token'); // token persistido por versões antigas
+  const saved = sessionStorage.getItem('ratonet_admin_token');
   if (saved) { document.getElementById('login-token').value = saved; await doLogin(); }
 });
 
@@ -202,7 +203,10 @@ function renderStreamers() {
   if (list.length === 0) { container.innerHTML = '<p class="text-center text-gray-500 py-8">Nenhum streamer encontrado</p>'; return; }
 
   container.innerHTML = list.map(s => {
-    const avatar = safeURL(s.avatar_url) || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=ff6600&color=fff&size=32`;
+    // Avatar de cadastro pendente não é carregado: a URL é de quem se cadastrou e viraria pixel de rastreamento.
+    const avatar = s.approved
+      ? `<img src="${esc(safeURL(s.avatar_url) || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=ff6600&color=fff&size=32`)}" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full" style="border: 2px solid ${safeColor(s.color)}">`
+      : `<span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold bg-dark" style="border: 2px solid ${safeColor(s.color)}">${esc([...(s.name || '?')][0].toUpperCase())}</span>`;
     const statusBadge = s.approved
       ? '<span class="text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">Aprovado</span>'
       : '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Pendente</span>';
@@ -218,7 +222,7 @@ function renderStreamers() {
     return `
       <div class="bg-card border border-border rounded-lg p-4 flex flex-col md:flex-row md:items-center gap-3">
         <div class="flex items-center gap-3 flex-1 min-w-0">
-          <img src="${esc(avatar)}" class="w-8 h-8 rounded-full" style="border: 2px solid ${safeColor(s.color)}">
+          ${avatar}
           <div class="min-w-0">
             <p class="font-semibold text-sm truncate">${esc(s.name)}${crownIcon}</p>
             <p class="text-xs text-gray-500 truncate">${esc(s.email)}</p>
@@ -241,18 +245,18 @@ document.getElementById('streamers-table').addEventListener('click', event => {
 });
 
 async function approveStreamer(id) {
-  const r = await fetch(`/api/admin/streamers/${id}/approve`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
+  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}/approve`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
   if (r.ok) { showToast('Streamer aprovado!'); await loadStreamers(); loadStats(); }
 }
 
 async function toggleCrown(id) {
-  const r = await fetch(`/api/admin/streamers/${id}/crown`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
+  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}/crown`, { method: 'POST', headers: { 'Authorization': `Bearer ${TOKEN}` } });
   if (r.ok) { const d = await r.json(); showToast(d.message); await loadStreamers(); }
 }
 
 async function removeStreamer(id, name) {
   if (!confirm(`Remover streamer "${name}"? Esta acao nao pode ser desfeita.`)) return;
-  const r = await fetch(`/api/admin/streamers/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${TOKEN}` } });
+  const r = await fetch(`/api/admin/streamers/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${TOKEN}` } });
   if (r.ok) { showToast('Streamer removido'); await loadStreamers(); loadStats(); }
 }
 
@@ -279,9 +283,17 @@ function connectWS() {
       } else if (msg.type === 'streamer_offline') {
         delete liveStreamers[msg.data.streamer_id];
       }
-      renderMonitor();
+      scheduleMonitor();
     } catch {}
   };
+}
+
+// Um render por frame, por mais mensagens que cheguem.
+let monitorPending = false;
+function scheduleMonitor() {
+  if (monitorPending) return;
+  monitorPending = true;
+  requestAnimationFrame(() => { monitorPending = false; renderMonitor(); });
 }
 
 function renderMonitor() {
@@ -299,7 +311,7 @@ function renderMonitor() {
     return `<div class="bg-card border border-border rounded-lg px-4 py-2 flex items-center gap-3">
       <span class="w-2 h-2 rounded-full bg-green-400"></span>
       <span class="text-sm">${esc(s.name)}</span>
-      <span class="text-xs text-gray-500 ml-auto">Health: ${s.health?.score ?? '--'}</span>
+      <span class="text-xs text-gray-500 ml-auto">Health: ${esc(s.health?.score ?? '--')}</span>
     </div>`;
   }).join('');
 
@@ -325,8 +337,8 @@ function renderMonitor() {
           <div>
             <p class="text-gray-500 text-xs">Health</p>
             <div class="flex items-center gap-2">
-              <div class="flex-1 h-2 bg-dark rounded-full overflow-hidden"><div class="h-full rounded-full ${h.score > 70 ? 'bg-green-400' : h.score > 40 ? 'bg-yellow-400' : 'bg-red-400'}" style="width:${h.score || 0}%"></div></div>
-              <span class="text-xs font-mono">${h.score ?? '--'}</span>
+              <div class="flex-1 h-2 bg-dark rounded-full overflow-hidden"><div class="h-full rounded-full ${h.score > 70 ? 'bg-green-400' : h.score > 40 ? 'bg-yellow-400' : 'bg-red-400'}" style="width:${Number(h.score) || 0}%"></div></div>
+              <span class="text-xs font-mono">${esc(h.score ?? '--')}</span>
             </div>
           </div>
           <div>

@@ -168,7 +168,7 @@ form.addEventListener('submit', async (e) => {
 
   try {
     // Verifica credenciais via /api/me
-    const res = await fetch(`${serverUrl}/api/me?api_key=${encodeURIComponent(apiKey)}`);
+    const res = await fetch(`${serverUrl}/api/me`, { headers: { Authorization: `Bearer ${apiKey}` } });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.detail || 'Credenciais inválidas');

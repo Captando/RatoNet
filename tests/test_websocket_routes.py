@@ -16,13 +16,15 @@ def test_real_websocket_gps_and_hardware_coexist(tmp_path, monkeypatch):
         response = client.post('/api/register', json={'name': 'Socket', 'email': 'socket@example.com'})
         s = response.json()
         asyncio.run(db.approve_streamer(s['id'], db_path=settings.database.path))
-        url = f"/ws/field/{s['id']}?key={s['api_key']}"
+        url = f"/ws/field/{s['id']}"
         with client.websocket_connect('/ws/dashboard') as dashboard:
             assert dashboard.receive_json()['type'] == 'full_sync'
             with client.websocket_connect(url) as field:
+                field.send_json({'type': 'auth', 'key': s['api_key']})
                 assert field.receive_json()['type'] == 'session_ready'
                 dashboard.receive_json()
-                with client.websocket_connect(url + '&source=gps') as gps:
+                # ?key= continua aceito como legado (agentes antigos)
+                with client.websocket_connect(f"{url}?key={s['api_key']}&source=gps") as gps:
                     assert gps.receive_json()['data']['video'] is None
                     dashboard.receive_json()
                     field.send_json({'type': 'hardware', 'streamer_id': s['id'], 'data': {'cpu_percent': 42}})

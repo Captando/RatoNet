@@ -32,6 +32,7 @@ class RTMPConfig(EnvSettings):
 
     primary_url: str = Field(default="", description="URL RTMP primária (ex: rtmp://live.twitch.tv/app/KEY)")
     secondary_url: str = Field(default="", description="URL RTMP secundária (ex: YouTube)")
+    allow_private_hosts: bool = Field(default=False, description="Aceita destinos RTMP em loopback/rede privada (só para testes)")
 
 
 class OBSConfig(EnvSettings):
@@ -49,12 +50,15 @@ class OBSConfig(EnvSettings):
     recovery_delay_s: float = Field(default=5.0, description="Delay antes de restaurar cena ao vivo")
 
 
+DEFAULT_SERVER_WS_URL = "ws://localhost:8000/ws/field"
+
+
 class FieldConfig(EnvSettings):
     """Configuração do agente de campo."""
 
     model_config = {"env_prefix": "FIELD_"}
 
-    server_ws_url: str = Field(default="ws://localhost:8000/ws/field", description="URL WebSocket do servidor")
+    server_ws_url: str = Field(default=DEFAULT_SERVER_WS_URL, description="URL WebSocket do servidor")
     streamer_id: str = ""
     api_key: str = ""
     telemetry_interval_s: float = Field(default=1.0, description="Intervalo de envio de telemetria (segundos)")

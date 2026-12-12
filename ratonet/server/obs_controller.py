@@ -96,7 +96,8 @@ class OBSController:
         score: int,
     ) -> None:
         """Callback chamado pelo HealthMonitor quando o estado muda."""
-        if not self._connected:
+        # OBS ausente no startup ou queda depois: tenta de novo a cada mudança de estado.
+        if not self._connected and not await self.connect():
             return
 
         log.info(
@@ -176,6 +177,7 @@ class OBSController:
             return True
         except Exception as e:
             log.error("Erro ao trocar cena para '%s': %s", scene_name, e)
+            self._connected = False
             return False
 
     def set_source_visible(self, scene: str, source: str, visible: bool) -> None:

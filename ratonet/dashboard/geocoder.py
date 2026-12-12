@@ -111,3 +111,8 @@ def get_cached_location(streamer_id: str) -> Optional[str]:
     if streamer_id in _cache:
         return _cache[streamer_id][3]
     return None
+
+
+def clear_cached_location(streamer_id: str) -> None:
+    """Esquece o local da sessão encerrada (não reaparece na próxima live)."""
+    _cache.pop(streamer_id, None)

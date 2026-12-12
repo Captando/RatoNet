@@ -213,7 +213,7 @@ cd RatoNet
 
 # 3. Configure
 cp .env.example .env
-nano .env  # ajuste ADMIN_TOKEN, RATONET_DOMAIN e FIELD_SERVER_WS_URL
+nano .env  # ajuste ADMIN_TOKEN (mínimo 24 caracteres) e RATONET_DOMAIN
 
 # 4. Suba
 docker compose --profile https up -d --build
@@ -224,19 +224,32 @@ sudo ufw allow 443/tcp
 sudo ufw allow 9000:9099/udp  # entradas SRT e SRTLA por sessão
 ```
 
-Antes de iniciar, aponte o DNS de um domínio para a VPS e configure `RATONET_DOMAIN=live.seu-dominio.com` e `FIELD_SERVER_WS_URL=wss://live.seu-dominio.com/ws/field`. Acesse `https://live.seu-dominio.com`. O Caddy obtém e renova o certificado; as portas 80 e 443 precisam estar acessíveis.
+Antes de iniciar, aponte o DNS de um domínio para a VPS e configure `RATONET_DOMAIN=live.seu-dominio.com`. Acesse `https://live.seu-dominio.com`. O Caddy obtém e renova o certificado, envia HSTS e limita o corpo das requisições a 1 MB; as portas 80 e 443 precisam estar acessíveis. `FIELD_SERVER_WS_URL` é opcional: sem ele, o servidor entrega aos streamers `wss://live.seu-dominio.com/ws/field`, derivado da requisição HTTPS.
+
+O container roda como o usuário sem privilégio `ratonet`: o entrypoint ajusta o dono de `./data` e troca de usuário antes de iniciar. O `.env` entra como variáveis de ambiente (`env_file`), sem ser montado, e o log do Docker roda com até 3 arquivos de 10 MB.
 
 Para desenvolvimento local, use `docker compose up -d --build` e `http://localhost:8000`. A porta 8000 fica vinculada ao loopback; em produção, o acesso público é pelo proxy HTTPS. GPS e Service Worker no celular exigem HTTPS.
 
 ### Atualização de instalações existentes
 
-- Atualize **servidor e agente de campo juntos**: o agente agora espera `session_ready` antes de iniciar vídeo. A PWA usa `source=gps` para coexistir com o hardware.
+- **Antes de atualizar, faça backup do banco**: `docker compose stop ratonet && cp data/ratonet.db data/ratonet.db.bak-$(date +%F)`.
+- Atualize **servidor e agente de campo juntos**: o agente agora espera `session_ready` antes de iniciar vídeo e manda a API key na primeira mensagem do WebSocket, não na URL. O servidor ainda aceita `?key=` de agentes antigos. A PWA usa `source=gps` para coexistir com o hardware.
+- Destinos RTMP: no máximo 5 por streamer, sem `localhost` nem IP de loopback, privado ou link-local. Destinos já gravados que passem do limite ou não sejam mais válidos são ignorados pelo relay, com aviso no log.
 - Configure destinos no painel de cada streamer. O relay global legado (`RTMP_PRIMARY_URL`/`RTMP_SECONDARY_URL`) foi substituído por entradas isoladas por streamer.
 - O intervalo padrão é `9000–9099/udp`: 25 blocos de quatro portas. `SRT_MAX_STREAMERS`, `SRT_MAX_LINKS`, Compose e firewall devem representar o mesmo intervalo. Cada bloco usa sua primeira porta para SRT e a segunda para SRTLA, quando habilitado.
 - SRT usa senha aleatória por sessão, enviada pelo WebSocket autenticado; `SRT_PASSPHRASE` não define mais uma senha compartilhada.
 - Para SRTLA, instale os binários do [BELABOX](https://github.com/BELABOX/srtla) nas respectivas máquinas (ou na imagem Docker) e habilite `SRTLA_ENABLED=true` em ambas. Configure roteamento por IP de origem no Linux de campo. O sender gera o arquivo de IPs exigido pelo binário. A porta SRTLA remota agora é negociada por sessão; não é uma porta global fixa.
 - Mantenha **um worker Uvicorn**: conexões, processos de vídeo e portas pertencem ao mesmo processo. Escala horizontal exige coordenação externa e não está implementada.
-- Se uma versão anterior esteve exposta, substitua stream keys, tokens LivePix e credenciais que possam ter sido lidos pelas rotas corrigidas. Faça backup do SQLite antes da atualização.
+- Se uma versão anterior esteve exposta, substitua stream keys, tokens LivePix e credenciais que possam ter sido lidos pelas rotas corrigidas, e rotacione as API keys e pull keys (`/api/me/rotate-key` e `/api/me/rotate-pull-key`).
+
+### Segurança em produção
+
+- `ADMIN_TOKEN` com no mínimo 24 caracteres aleatórios.
+- Rate limit em memória, por IP: cadastro (`/api/register`) 5 por hora; falhas de API key 20 a cada 5 minutos (429 no REST, close 4029 no WebSocket); falhas de token admin 10 a cada 15 minutos. Na API key só a tentativa errada é bloqueada: a key correta passa mesmo de um IP que estourou o limite (CGNAT do 4G). No admin o IP bloqueado espera os 15 minutos inclusive com o token certo, para que o 429 não revele quando um palpite acertou. IPv6 conta pela rede /64. Atrás de proxy, o IP vem do `X-Forwarded-For` dos proxies listados em `FORWARDED_ALLOW_IPS`: liste só a rede do proxy, nunca `*` (com `*` o uvicorn usa o primeiro IP do header, que o cliente escolhe quando o proxy acrescenta ao header em vez de sobrescrever). O Compose já configura isso: o Caddy roda na rede do host, para ver o IP real também de clientes IPv6, e repassa ao app pelo loopback (`127.0.0.1:8000`).
+- `DB_AUTO_APPROVE=true` abre a plataforma: qualquer cadastro anônimo aparece no mapa público e ganha um slot de vídeo (25 no total, `SRT_MAX_STREAMERS`), ou seja, terceiros podem esgotar a capacidade de vídeo. Mantenha `false` e aprove pelo `/admin/`.
+- Rode servidor e agente sob Docker ou systemd. Assim o FFmpeg e o `srtla_send` morrem junto com o processo principal; rodando solto, um `kill -9` deixa FFmpeg órfão segurando portas e câmera.
+- `RTMP_ALLOW_PRIVATE_HOSTS=true` aceita destinos em loopback e rede privada. Use só em testes.
+- O filtro de destinos RTMP olha o endereço escrito na URL; um nome DNS que resolva para IP interno passa. Para fechar de vez, bloqueie no firewall a saída do container para loopback, rede privada e link-local (`169.254.0.0/16`).
 
 ---
 
@@ -278,7 +291,7 @@ DASHBOARD_STATIC_DIR=.
 DB_PATH=ratonet.db
 DB_AUTO_APPROVE=false
 
-# Admin
+# Admin (mínimo 24 caracteres)
 ADMIN_TOKEN=seu_token_seguro_aqui
 
 # SRT
@@ -301,8 +314,8 @@ OBS_STREAMER_ID=UUID_DO_STREAMER
 OBS_SCENE_LIVE=LIVE
 OBS_SCENE_BRB=BRB
 
-# Field Agent
-FIELD_SERVER_WS_URL=ws://seu-servidor:8000/ws/field
+# Field Agent (wss://; ws:// só em localhost)
+FIELD_SERVER_WS_URL=wss://seu-dominio/ws/field
 FIELD_TELEMETRY_INTERVAL_S=1.0
 FIELD_GPS_DEVICE=localhost:2947
 FIELD_STARLINK_ADDR=192.168.100.1:9200
@@ -339,8 +352,8 @@ python -m ratonet.server.main
 # Setup interativo
 python -m ratonet.field.setup
 
-# Ou direto
-python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY
+# Ou direto (lê FIELD_STREAMER_ID, FIELD_API_KEY e FIELD_SERVER_WS_URL do .env)
+python -m ratonet.field.main
 ```
 
 **Testes:**
@@ -396,11 +409,11 @@ python -m ratonet.field.setup
 ```
 
 O wizard vai:
-1. Pedir a URL do servidor (ex: `ws://seu-servidor:8000/ws/field`)
+1. Pedir a URL do servidor (ex: `wss://seu-dominio/ws/field`; só o domínio vira `wss://`, e `ws://` fora de localhost pede confirmação)
 2. Cadastrar você automaticamente ou usar ID/key existentes
 3. Detectar interfaces de rede (modems 4G, Wi-Fi, Ethernet)
 4. Testar conectividade de cada interface
-5. Gerar o `.env` pronto para uso
+5. Gerar o `.env` pronto para uso, com permissão 0600
 
 **Opção B — Cadastro manual via API:**
 ```bash
@@ -428,11 +441,13 @@ cd RatoNet
 source venv/bin/activate
 
 # Modo básico (só telemetria GPS + hardware + rede)
-python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY
+python -m ratonet.field.main
 
 # Com vídeo (FFmpeg + SRT bonding para a VPS)
-python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY --video
+python -m ratonet.field.main --video
 ```
+
+O agente lê ID, API key e servidor do `.env`. Evite `--key`: a linha de comando aparece em `ps` para qualquer usuário. Ele recusa `ws://` fora de localhost (salvo com `--allow-insecure`) e para de reconectar quando o servidor recusa a key (close 4001, por exemplo após rotação) ou o cadastro não está aprovado (4003). Nesses casos ele sai com código 0; por isso a unit abaixo usa `Restart=on-failure`, que reinicia só em falha e não fica martelando o servidor com a key velha.
 
 ### 6. Rodar como serviço (auto-start no boot)
 
@@ -448,8 +463,10 @@ Type=simple
 User=pi
 WorkingDirectory=/home/pi/RatoNet
 Environment=PATH=/home/pi/RatoNet/venv/bin:/usr/bin:/bin
-ExecStart=/home/pi/RatoNet/venv/bin/python -m ratonet.field.main --id SEU_UUID --key SUA_API_KEY --video
-Restart=always
+# ID e API key ficam no .env (chmod 600), não na unit, que qualquer usuário lê
+EnvironmentFile=/home/pi/RatoNet/.env
+ExecStart=/home/pi/RatoNet/venv/bin/python -m ratonet.field.main --video
+Restart=on-failure
 RestartSec=5
 
 [Install]
@@ -497,15 +514,41 @@ curl -X POST http://localhost:8000/api/register \
   -d '{"name": "Meu Nome", "email": "email@exemplo.com"}'
 ```
 
-Retorna `id`, `api_key` (escrita) e `pull_key` (leitura para overlays).
+Retorna `id`, `api_key` (escrita), `pull_key` (leitura para overlays) e `server_url` (URL do `/ws/field`). Limite de 5 cadastros por hora por IP.
+
+As rotas `/api/me*` e `POST /api/location` recebem a API key no header `Authorization: Bearer SUA_API_KEY`. O parâmetro `?api_key=` ainda funciona, mas a URL acaba em logs e histórico.
+
+### Rotação de chaves
+
+Pelos botões do painel (`/panel/`) ou pela API:
+
+```bash
+# Nova API key: a antiga deixa de valer na hora e as sessões abertas (agente e PWA) caem com 4001
+curl -X POST https://SEU-DOMINIO/api/me/rotate-key -H "Authorization: Bearer SUA_API_KEY"
+
+# Nova pull key (overlays): atualize as URLs no OBS depois
+curl -X POST https://SEU-DOMINIO/api/me/rotate-pull-key -H "Authorization: Bearer SUA_API_KEY"
+```
+
+Depois de rotacionar a API key, atualize `FIELD_API_KEY` no `.env` do equipamento e faça login de novo na PWA e no painel.
+
+### Localização pública
+
+Por padrão a posição aparece no mapa público. Para esconder, desmarque a opção no painel ou use a API (o mapa mostra o streamer sem `gps` nem `location_name`; os overlays com pull key continuam recebendo a posição):
+
+```bash
+curl -X PUT https://SEU-DOMINIO/api/me -H "Authorization: Bearer SUA_API_KEY" \
+  -H "Content-Type: application/json" -d '{"public_location": false}'
+```
 
 ### Configurar Stream Keys
 
-Cada streamer configura seus próprios destinos de stream (Twitch, YouTube, Kick, etc.):
+Cada streamer configura até 5 destinos de stream (Twitch, YouTube, Kick, etc.). `localhost` e IPs de loopback, rede privada ou link-local são recusados:
 
 ```bash
 # Configurar destinos RTMP
-curl -X PUT "http://localhost:8000/api/me/destinations?api_key=SUA_API_KEY" \
+curl -X PUT http://localhost:8000/api/me/destinations \
+  -H "Authorization: Bearer SUA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '[
     {"platform": "twitch", "rtmp_url": "rtmp://live.twitch.tv/app/live_SUA_KEY", "enabled": true},
@@ -513,7 +556,7 @@ curl -X PUT "http://localhost:8000/api/me/destinations?api_key=SUA_API_KEY" \
   ]'
 
 # Verificar destinos configurados (URLs mascaradas)
-curl "http://localhost:8000/api/me/destinations?api_key=SUA_API_KEY"
+curl http://localhost:8000/api/me/destinations -H "Authorization: Bearer SUA_API_KEY"
 ```
 
 Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e inicia um FFmpeg para todos os destinos habilitados. Ao desconectar, o relay é encerrado. Alterações de destinos entram em vigor na próxima conexão do agente.
@@ -522,13 +565,15 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 
 | Método | Endpoint | Auth | Descrição |
 |---|---|---|---|
-| POST | `/api/register` | — | Cadastro de streamer |
+| POST | `/api/register` | — | Cadastro de streamer (5/hora por IP) |
 | GET | `/api/me` | api_key | Dados do próprio perfil |
-| PUT | `/api/me` | api_key | Atualizar perfil |
+| PUT | `/api/me` | api_key | Atualizar perfil (inclui `public_location`) |
+| POST | `/api/me/rotate-key` | api_key | Gera nova API key e derruba as sessões abertas |
+| POST | `/api/me/rotate-pull-key` | api_key | Gera nova pull key |
 | GET | `/api/me/config` | api_key | Config pronta para field agent |
 | GET | `/api/me/destinations` | api_key | Lista destinos de stream (URLs mascaradas) |
 | GET | `/api/me/destinations/full` | api_key | Lista destinos com URLs completas (para painel) |
-| PUT | `/api/me/destinations` | api_key | Configura destinos RTMP (Twitch, YouTube, etc.) |
+| PUT | `/api/me/destinations` | api_key | Configura até 5 destinos RTMP (Twitch, YouTube, etc.) |
 | GET | `/api/me/livepix` | api_key | Token LivePix configurado |
 | PUT | `/api/me/livepix` | api_key | Salvar token LivePix |
 | GET | `/api/streamers` | — | Lista streamers ao vivo |
@@ -538,6 +583,8 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | GET | `/api/health` | — | Health de todos os streamers |
 | GET | `/api/status` | — | Status geral do sistema |
 
+`api_key` = header `Authorization: Bearer SUA_API_KEY`. Nas rotas admin, `Authorization: Bearer ADMIN_TOKEN`.
+
 ### Admin
 
 | Método | Endpoint | Auth | Descrição |
@@ -546,6 +593,7 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | GET | `/api/admin/stats` | admin_token | Contadores e streamers online |
 | POST | `/api/admin/streamers/{id}/approve` | admin_token | Aprovar streamer |
 | POST | `/api/admin/streamers/{id}/crown` | admin_token | Toggle crown (destaque) |
+| POST | `/api/admin/streamers/{id}/rotate-key` | admin_token | Nova API key para o dono (conta tomada com key vazada) |
 | DELETE | `/api/admin/streamers/{id}` | admin_token | Remover streamer |
 
 ### WebSocket
@@ -553,8 +601,10 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 | Endpoint | Direção | Descrição |
 |---|---|---|
 | `/ws/dashboard` | Server → Client | Atualizações de telemetria para browsers |
-| `/ws/field/{id}?key=API_KEY&source=field&video=true` | Bidirecional | Negocia `session_ready` e recebe telemetria do field agent |
-| `/ws/field/{id}?key=API_KEY&source=gps` | Bidirecional | Presença da PWA; coordenadas são confirmadas via REST |
+| `/ws/field/{id}?source=field&video=true` | Bidirecional | Negocia `session_ready` e recebe telemetria do field agent |
+| `/ws/field/{id}?source=gps` | Bidirecional | Presença da PWA; coordenadas são confirmadas via REST |
+
+Em `/ws/field`, a primeira mensagem do cliente deve ser `{"type": "auth", "key": "SUA_API_KEY"}`, em até 10 s. Key errada ou JSON inválido fecham com 4001; sem a auth em 10 s, 4008 (o cliente deve reconectar: em 4G lento a mensagem atrasa); cadastro não aprovado, 4003; excesso de falhas do mesmo IP, 4029. `?key=` na URL ainda é aceito para clientes antigos.
 
 ---
 

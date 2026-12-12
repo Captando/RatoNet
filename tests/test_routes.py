@@ -7,7 +7,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from ratonet.dashboard.main import app
-from ratonet.dashboard import db
+from ratonet.dashboard import db, ratelimit
 from ratonet.config import settings
 from ratonet.dashboard.ws_handler import manager
 from unittest.mock import AsyncMock
@@ -21,6 +21,8 @@ async def setup_db(tmp_path, monkeypatch):
     settings.database.path = db_path
     await db.init_db(db_path)
     monkeypatch.setattr(manager, '_update_location', AsyncMock())
+    for limiter in (ratelimit.register_limit, ratelimit.api_key_failures, ratelimit.admin_failures):
+        limiter.hits.clear()
     yield
     await manager.stop()
     settings.database.path = "ratonet.db"
@@ -208,14 +210,14 @@ async def test_livepix_crud(client):
 @pytest.mark.asyncio
 async def test_admin_stats(client):
     """GET /api/admin/stats retorna estatisticas."""
-    settings.admin.token = "test_admin_token"
+    settings.admin.token = "test_admin_token_with_24_chars"
     settings.database.auto_approve = True
 
     await client.post("/api/register", json={"name": "Stats", "email": "stats@test.com"})
 
     resp = await client.get(
         "/api/admin/stats",
-        headers={"Authorization": "Bearer test_admin_token"},
+        headers={"Authorization": "Bearer test_admin_token_with_24_chars"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -267,9 +269,32 @@ async def test_gps_replay_cannot_move_live_location_backwards(client):
     assert manager.streamers[s['id']].gps.lat == 1
 
 
-@pytest.mark.parametrize('url', ['/app/file.flv', 'file:///app/file', 'rtmp://example.com/key|/tmp/file', 'http://example.com'])
+@pytest.mark.parametrize('url', ['/app/file.flv', 'file:///app/file', 'rtmp://example.com/key|/tmp/file', 'http://example.com',
+                                 ' rtmp://example.com/live/key', 'rtmp://localhost/live/key', 'rtmp://127.1/live/key',
+                                 'rtmp://10.0.0.5/live/key', 'rtmp://[::1]/live/key', 'rtmp://169.254.169.254/live/key',
+                                 'rtmp://localhost./live/key', 'rtmp://127.0.0.1./live/key',
+                                 'rtmp://100.100.100.200/live/key'])
 async def test_destination_rejects_non_rtmp_and_tee_injection(client, url):
     s = await db.create_streamer('Dest', 'dest@example.com', db_path=settings.database.path)
     response = await client.put('/api/me/destinations', params={'api_key': s['api_key']},
                                 json=[{'platform': 'custom', 'rtmp_url': url}])
     assert response.status_code == 422
+
+
+async def test_destinations_are_capped(client):
+    s = await db.create_streamer('Cap', 'cap@example.com', db_path=settings.database.path)
+    dest = {'platform': 'custom', 'rtmp_url': 'rtmp://live.example.com/app/key'}
+    response = await client.put('/api/me/destinations', headers={'Authorization': f"Bearer {s['api_key']}"},
+                                json=[dest] * 6)
+    assert response.status_code == 422
+    response = await client.put('/api/me/destinations', headers={'Authorization': f"Bearer {s['api_key']}"},
+                                json=[dest] * 5)
+    assert response.json()['count'] == 5
+
+
+async def test_private_destination_allowed_only_with_flag(client, monkeypatch):
+    s = await db.create_streamer('Lab', 'lab@example.com', db_path=settings.database.path)
+    monkeypatch.setattr(settings.rtmp, 'allow_private_hosts', True)
+    response = await client.put('/api/me/destinations', params={'api_key': s['api_key']},
+                                json=[{'platform': 'custom', 'rtmp_url': 'rtmp://127.0.0.1/live/key'}])
+    assert response.status_code == 200

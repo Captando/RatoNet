@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RatoNet - Painel do Streamer</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="/static/vendor/tailwindcss-3.4.17.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
 tailwind.config = {
@@ -68,7 +68,7 @@ tailwind.config = {
     <div id="tab-dashboard" class="tab-content">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div class="bg-card border border-border rounded-xl p-5 flex items-center gap-4">
-          <img id="dash-avatar" src="" class="w-14 h-14 rounded-full bg-dark border-2" style="border-color: var(--color, #ff6600)">
+          <img id="dash-avatar" src="" referrerpolicy="no-referrer" class="w-14 h-14 rounded-full bg-dark border-2" style="border-color: var(--color, #ff6600)">
           <div>
             <h3 id="dash-name" class="font-semibold text-white"></h3>
             <span id="dash-live" class="text-xs px-2 py-0.5 rounded-full"></span>
@@ -101,13 +101,17 @@ tailwind.config = {
           <label class="block text-sm text-gray-400 mb-1">Avatar URL</label>
           <div class="flex gap-3 items-center">
             <input id="pf-avatar" class="flex-1 bg-dark border border-border rounded-lg px-4 py-2.5 text-white focus:border-rato focus:outline-none" placeholder="https://...">
-            <img id="pf-avatar-preview" src="" class="w-10 h-10 rounded-full bg-dark border border-border">
+            <img id="pf-avatar-preview" src="" referrerpolicy="no-referrer" class="w-10 h-10 rounded-full bg-dark border border-border">
           </div>
         </div>
         <div>
           <label class="block text-sm text-gray-400 mb-1">Cor</label>
           <input id="pf-color" type="color" value="#ff6600" class="h-10 w-20 bg-dark border border-border rounded-lg cursor-pointer">
         </div>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input id="pf-public-location" type="checkbox" class="accent-orange-500" onchange="savePublicLocation(this.checked)">
+          <span class="text-sm text-gray-300">Mostrar minha localização no mapa público</span>
+        </label>
         <div>
           <label class="block text-sm text-gray-400 mb-1">Redes Sociais</label>
           <div id="pf-socials" class="space-y-2"></div>
@@ -141,6 +145,10 @@ tailwind.config = {
         <textarea id="field-config" readonly class="w-full bg-dark border border-border rounded-lg px-4 py-3 text-sm font-mono text-gray-300 h-40 resize-none"></textarea>
         <button onclick="copyText(document.getElementById('field-config').value)" class="mt-2 text-rato text-sm hover:underline"><i class="fas fa-copy mr-1"></i> Copiar</button>
       </div>
+      <div class="mt-6 flex flex-wrap gap-3">
+        <button onclick="rotateApiKey()" class="bg-card border border-border hover:border-red-400 text-red-400 text-sm py-2 px-4 rounded-lg transition"><i class="fas fa-sync-alt mr-1"></i> Gerar nova API key</button>
+        <button onclick="rotatePullKey()" class="bg-card border border-border hover:border-red-400 text-red-400 text-sm py-2 px-4 rounded-lg transition"><i class="fas fa-sync-alt mr-1"></i> Gerar nova pull key</button>
+      </div>
       <div class="mt-4">
         <a href="/pwa/" target="_blank" class="inline-flex items-center gap-2 text-rato hover:underline"><i class="fas fa-mobile-alt"></i> Abrir PWA GPS Tracker</a>
       </div>
@@ -153,7 +161,7 @@ tailwind.config = {
       <div class="space-y-4">
         <div>
           <label class="block text-sm text-gray-400 mb-1">Token LivePix</label>
-          <input id="lp-token" type="text" placeholder="Seu token do livepix.gg" class="w-full bg-dark border border-border rounded-lg px-4 py-2.5 text-white focus:border-rato focus:outline-none">
+          <input id="lp-token" type="password" autocomplete="off" placeholder="Seu token do livepix.gg" class="w-full bg-dark border border-border rounded-lg px-4 py-2.5 text-white focus:border-rato focus:outline-none">
           <a href="https://livepix.gg" target="_blank" class="text-rato text-xs mt-1 inline-block hover:underline">Obtenha seu token em livepix.gg <i class="fas fa-external-link-alt"></i></a>
         </div>
         <button onclick="saveLivePix()" class="bg-rato hover:bg-orange-600 text-white font-semibold py-2.5 px-6 rounded-lg transition">Salvar Token</button>
@@ -182,12 +190,17 @@ let API_KEY = '';
 let STREAMER = null;
 let destinations = [];
 
+// A key vai no header: na URL ela vazaria para logs de proxy e histórico.
+function api(path, options = {}, key = API_KEY) {
+  return fetch(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${key}` } });
+}
+
 // --- Auth ---
 async function doLogin() {
   const key = document.getElementById('login-key').value.trim();
   if (!key) return;
   try {
-    const r = await fetch(`/api/me?api_key=${encodeURIComponent(key)}`);
+    const r = await api('/api/me', {}, key);
     if (!r.ok) throw new Error('API key invalida');
     STREAMER = await r.json();
     API_KEY = key;
@@ -278,6 +291,7 @@ function loadProfile() {
   const container = document.getElementById('pf-socials');
   container.innerHTML = '';
   (s.socials || []).forEach(soc => addSocialInput(soc));
+  document.getElementById('pf-public-location').checked = s.public_location !== false;
 }
 
 function addSocialInput(value = '') {
@@ -298,11 +312,19 @@ async function saveProfile() {
     color: document.getElementById('pf-color').value,
     socials,
   };
-  const r = await fetch(`/api/me?api_key=${encodeURIComponent(API_KEY)}`, {
+  const r = await api('/api/me', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  if (r.ok) { showToast('Perfil salvo!'); const me = await (await fetch(`/api/me?api_key=${encodeURIComponent(API_KEY)}`)).json(); STREAMER = me; loadDashboard(); }
+  if (r.ok) { showToast('Perfil salvo!'); const me = await (await api('/api/me')).json(); STREAMER = me; loadDashboard(); }
   else showToast('Erro ao salvar', true);
+}
+
+async function savePublicLocation(visible) {
+  const r = await api('/api/me', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ public_location: visible }),
+  });
+  if (r.ok) { STREAMER.public_location = visible; showToast(visible ? 'Localização visível no mapa público' : 'Localização oculta do mapa público'); }
+  else { document.getElementById('pf-public-location').checked = !visible; showToast('Erro ao salvar', true); }
 }
 
 // --- Destinations ---
@@ -314,7 +336,7 @@ const PLATFORMS = {
 };
 
 async function loadDestinations() {
-  const r = await fetch(`/api/me/destinations/full?api_key=${encodeURIComponent(API_KEY)}`);
+  const r = await api('/api/me/destinations/full');
   if (r.ok) { destinations = (await r.json()).destinations; }
   renderDestinations();
 }
@@ -335,7 +357,7 @@ function renderDestinations() {
         <i class="${p.icon} text-xl ${p.color}"></i>
         <div class="flex-1 min-w-0">
           <p class="font-semibold text-sm capitalize">${esc(d.platform)}</p>
-          <input class="dest-url w-full bg-dark border border-border rounded px-2 py-1 text-xs font-mono text-gray-300 mt-1 focus:border-rato focus:outline-none" data-idx="${i}">
+          <input type="password" autocomplete="off" class="dest-url w-full bg-dark border border-border rounded px-2 py-1 text-xs font-mono text-gray-300 mt-1 focus:border-rato focus:outline-none" data-idx="${i}">
         </div>
       </div>
       <div class="flex items-center gap-3">
@@ -364,7 +386,7 @@ function addDestination() {
 function removeDest(i) { destinations.splice(i, 1); renderDestinations(); }
 
 async function saveDestinations() {
-  const r = await fetch(`/api/me/destinations?api_key=${encodeURIComponent(API_KEY)}`, {
+  const r = await api('/api/me/destinations', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(destinations),
   });
   if (r.ok) showToast('Destinos salvos!');
@@ -372,30 +394,56 @@ async function saveDestinations() {
 }
 
 // --- Overlays ---
+function overlayUrl(name) {
+  return `${location.origin}/static/overlays/${name}.html?streamer_id=${encodeURIComponent(STREAMER.id)}&pull_key=${encodeURIComponent(STREAMER.pull_key || '')}`;
+}
+
 function loadOverlays() {
-  const id = STREAMER.id;
-  const pk = STREAMER.pull_key || '';
-  const base = location.origin;
   const overlays = [
-    { name: 'Velocidade', icon: 'fas fa-tachometer-alt', url: `${base}/static/overlays/speed.html?streamer_id=${id}&pull_key=${pk}` },
-    { name: 'Mapa', icon: 'fas fa-map', url: `${base}/static/overlays/map.html?streamer_id=${id}&pull_key=${pk}` },
-    { name: 'Localizacao', icon: 'fas fa-map-marker-alt', url: `${base}/static/overlays/location.html?streamer_id=${id}&pull_key=${pk}` },
-    { name: 'Health', icon: 'fas fa-heartbeat', url: `${base}/static/overlays/health.html?streamer_id=${id}&pull_key=${pk}` },
-    { name: 'LivePix', icon: 'fas fa-heart', url: `${base}/static/overlays/livepix.html?streamer_id=${id}&pull_key=${pk}` },
+    { name: 'Velocidade', icon: 'fas fa-tachometer-alt', url: overlayUrl('speed') },
+    { name: 'Mapa', icon: 'fas fa-map', url: overlayUrl('map') },
+    { name: 'Localizacao', icon: 'fas fa-map-marker-alt', url: overlayUrl('location') },
+    { name: 'Health', icon: 'fas fa-heartbeat', url: overlayUrl('health') },
+    { name: 'LivePix', icon: 'fas fa-heart', url: overlayUrl('livepix') },
   ];
   const list = document.getElementById('overlay-list');
   list.innerHTML = overlays.map(o => `
     <div class="bg-card border border-border rounded-lg p-4">
       <div class="flex items-center justify-between mb-2">
         <span class="font-semibold text-sm"><i class="${o.icon} text-rato mr-2"></i>${o.name}</span>
-        <button onclick="copyText('${o.url}')" class="text-rato text-xs hover:underline"><i class="fas fa-copy mr-1"></i>Copiar</button>
+        <button data-url="${esc(o.url)}" class="text-rato text-xs hover:underline"><i class="fas fa-copy mr-1"></i>Copiar</button>
       </div>
-      <code class="text-xs text-gray-400 break-all block">${o.url}</code>
+      <code class="text-xs text-gray-400 break-all block">${esc(o.url)}</code>
     </div>`).join('');
 }
 
+document.getElementById('overlay-list').addEventListener('click', event => {
+  const button = event.target.closest('button[data-url]');
+  if (button) copyText(button.dataset.url);
+});
+
+async function rotateApiKey() {
+  if (!confirm('Gerar uma nova API key? A atual deixa de valer na hora e o field agent e a PWA GPS são desconectados. Depois, atualize FIELD_API_KEY no .env do field agent e entre de novo na PWA.')) return;
+  const r = await api('/api/me/rotate-key', { method: 'POST' });
+  if (!r.ok) return showToast('Erro ao gerar nova API key', true);
+  API_KEY = (await r.json()).api_key;
+  localStorage.setItem('ratonet_panel_key', API_KEY);
+  loadFieldConfig();
+  showToast('Nova API key gerada! Atualize o .env do field agent.');
+}
+
+async function rotatePullKey() {
+  if (!confirm('Gerar uma nova pull key? As URLs atuais dos overlays param de funcionar e precisam ser trocadas no OBS.')) return;
+  const r = await api('/api/me/rotate-pull-key', { method: 'POST' });
+  if (!r.ok) return showToast('Erro ao gerar nova pull key', true);
+  STREAMER.pull_key = (await r.json()).pull_key;
+  loadOverlays();
+  updateLivePixUrl();
+  showToast('Nova pull key gerada! Troque as URLs dos overlays no OBS.');
+}
+
 async function loadFieldConfig() {
-  const r = await fetch(`/api/me/config?api_key=${encodeURIComponent(API_KEY)}`);
+  const r = await api('/api/me/config');
   if (r.ok) {
     const data = await r.json();
     document.getElementById('field-config').value = data.env_content;
@@ -403,13 +451,13 @@ async function loadFieldConfig() {
 }
 
 async function copyFieldConfig() {
-  const r = await fetch(`/api/me/config?api_key=${encodeURIComponent(API_KEY)}`);
+  const r = await api('/api/me/config');
   if (r.ok) { const data = await r.json(); await copyText(data.env_content); }
 }
 
 // --- LivePix ---
 async function loadLivePix() {
-  const r = await fetch(`/api/me/livepix?api_key=${encodeURIComponent(API_KEY)}`);
+  const r = await api('/api/me/livepix');
   if (r.ok) {
     const data = await r.json();
     document.getElementById('lp-token').value = data.token || '';
@@ -419,7 +467,7 @@ async function loadLivePix() {
 
 async function saveLivePix() {
   const token = document.getElementById('lp-token').value.trim();
-  const r = await fetch(`/api/me/livepix?api_key=${encodeURIComponent(API_KEY)}`, {
+  const r = await api('/api/me/livepix', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
   });
   if (r.ok) { showToast('Token LivePix salvo!'); updateLivePixUrl(); }
@@ -431,7 +479,7 @@ function updateLivePixUrl() {
   const el = document.getElementById('lp-overlay-url');
   if (token) {
     el.classList.remove('hidden');
-    document.getElementById('lp-url').textContent = `${location.origin}/static/overlays/livepix.html?streamer_id=${STREAMER.id}&pull_key=${STREAMER.pull_key}`;
+    document.getElementById('lp-url').textContent = overlayUrl('livepix');
   } else {
     el.classList.add('hidden');
   }

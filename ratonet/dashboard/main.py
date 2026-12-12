@@ -2,48 +2,92 @@
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+import json
+import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
+from urllib.parse import urlsplit
 
 import os
 from anyio import CancelScope
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ratonet.common.logger import get_logger
 from ratonet.config import settings
-from ratonet.dashboard import db
-from ratonet.dashboard.admin import admin_router
+from ratonet.dashboard import db, ratelimit
+from ratonet.dashboard.admin import MIN_ADMIN_TOKEN_LENGTH, admin_router, admin_token_configured
 from ratonet.dashboard.routes import router
-from ratonet.dashboard.ws_handler import manager
+from ratonet.dashboard.ws_handler import close_quietly, manager
 
 log = get_logger("dashboard")
 
 STATIC_DIR = Path(settings.dashboard.static_dir).resolve()
 
+_SECRET_PARAM = re.compile(r"((?:api_|pull_)?key=)[^&\s\"']+")
+
+
+class _RedactKeys(logging.Filter):
+    """Mascara key=, api_key= e pull_key= (o uvicorn loga a URL do handshake WebSocket)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = _SECRET_PARAM.sub(r"\1***", record.msg)
+        # Mascara argumento por argumento: o AccessFormatter do uvicorn desempacota record.args.
+        if isinstance(record.args, tuple):
+            record.args = tuple(_SECRET_PARAM.sub(r"\1***", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+_redact_keys = _RedactKeys()
+
+
+def install_log_filter() -> None:
+    for name in ("uvicorn.error", "uvicorn.access"):
+        logging.getLogger(name).addFilter(_redact_keys)  # idempotente
+
+
+install_log_filter()
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup e shutdown da aplicação."""
+    install_log_filter()  # de novo, caso a config de logging tenha sido trocada depois do import
     # Inicializa banco de dados
     await db.init_db(settings.database.path)
 
-    # Alerta se ADMIN_TOKEN não configurado
-    if not settings.admin.token:
+    if not admin_token_configured():
         log.warning(
-            "⚠ ADMIN_TOKEN não configurado! Endpoints admin retornarão 503. "
-            "Defina ADMIN_TOKEN no .env para habilitar o painel admin."
+            "⚠ ADMIN_TOKEN ausente ou com menos de %d caracteres: endpoints admin retornarão 503. "
+            "Gere um com: python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
+            MIN_ADMIN_TOKEN_LENGTH,
         )
 
-    registered = await db.list_streamers(db_path=settings.database.path)
-    approved = [s for s in registered if s["approved"]]
+    ws_url = settings.field.server_ws_url
+    if ws_url.startswith("ws://") and not _is_loopback(urlsplit(ws_url).hostname or ""):
+        log.warning("⚠ FIELD_SERVER_WS_URL usa ws:// sem TLS (%s): API key e senha SRT "
+                    "trafegam em claro. Use wss:// atrás do proxy HTTPS.", ws_url)
+
     log.info(
         "Banco de dados: %d streamers registrados, %d aprovados",
-        len(registered), len(approved),
+        await db.count_streamers(db_path=settings.database.path),
+        await db.count_streamers(approved_only=True, db_path=settings.database.path),
     )
 
     await manager.start()
@@ -71,6 +115,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_NO_FRAME_PATHS = ("/admin", "/panel", "/pwa", "/static/admin", "/static/panel", "/static/pwa")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # Overlays ficam de fora: o OBS os carrega direto.
+    if request.url.path.startswith(_NO_FRAME_PATHS):
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    # API key, .env e stream keys em claro não podem ficar no cache de disco do navegador.
+    if request.url.path.startswith(("/api/me", "/api/admin")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 # Rotas
 app.include_router(router)
 app.include_router(admin_router)
@@ -78,13 +140,45 @@ app.include_router(admin_router)
 
 # --- WebSocket endpoints ---
 
+AUTH_TIMEOUT_S = 10
+
+
+async def _receive_text(ws: WebSocket) -> Optional[str]:
+    """Próxima mensagem de texto; frame binário fecha com 1003 e devolve None."""
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000))
+    if message.get("text") is None:
+        # quietly: o servidor pode já ter fechado este socket (sessão substituída, cliente lento)
+        await close_quietly(ws, 1003, "Somente mensagens de texto")
+        return None
+    return message["text"]
+
+
+async def _receive_auth_key(ws: WebSocket) -> str:
+    """Lê {"type": "auth", "key": ...} da primeira mensagem; "" se for inválida.
+
+    Levanta TimeoutError se nada chegar em AUTH_TIMEOUT_S.
+    """
+    message = await asyncio.wait_for(ws.receive(), AUTH_TIMEOUT_S)
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000))
+    try:
+        data = json.loads(message.get("text") or "")
+        key = data.get("key") if data.get("type") == "auth" else ""
+    except (ValueError, AttributeError):
+        return ""
+    return key if isinstance(key, str) else ""
+
+
 @app.websocket("/ws/dashboard")
 async def ws_dashboard(ws: WebSocket):
     """WebSocket para browsers (recebe atualizações de telemetria)."""
-    await manager.connect_dashboard(ws)
     try:
-        while True:
-            await ws.receive_text()
+        if not await manager.connect_dashboard(ws):
+            return
+        while await _receive_text(ws) is not None:
+            pass
     except WebSocketDisconnect:
         pass
     finally:
@@ -95,34 +189,44 @@ async def ws_dashboard(ws: WebSocket):
 async def ws_field(ws: WebSocket, streamer_id: str, key: str = Query(default=""),
                    source: Literal["field", "gps"] = "field", video: bool = False,
                    transport: Literal["srt", "srtla"] = "srt"):
-    """WebSocket para field agents (autenticado por API key)."""
-    # Valida API key (precisa aceitar antes de fechar)
-    if not key:
-        await ws.accept()
-        await ws.close(code=4001, reason="API key obrigatória: ?key=SUA_KEY")
+    """WebSocket para field agents.
+
+    A API key chega na primeira mensagem ({"type": "auth", "key": ...}), fora da URL;
+    ?key= continua aceito como legado.
+    """
+    await ws.accept()  # precisa aceitar para ler a auth ou fechar com código
+    try:
+        key = key or await _receive_auth_key(ws)
+    except WebSocketDisconnect:
+        return
+    except asyncio.TimeoutError:
+        # Não é 4001: em 4G lento a auth atrasa, e agente e PWA tratam 4001 como definitivo.
+        await ws.close(code=4008, reason="Tempo esgotado esperando a autenticação")
         return
 
-    streamer_data = await db.get_streamer_by_api_key(key, db_path=settings.database.path)
+    streamer_data = await db.get_streamer_by_api_key(key, db_path=settings.database.path) if key else None
     if not streamer_data:
-        await ws.accept()
-        await ws.close(code=4001, reason="API key inválida")
+        # Como no REST: só a falha é bloqueada, a key válida passa mesmo de IP compartilhado.
+        ip = ratelimit.client_key(ws)
+        if ratelimit.api_key_failures.blocked(ip):
+            await ws.close(code=4029, reason="Muitas tentativas. Aguarde alguns minutos.")
+            return
+        ratelimit.api_key_failures.hit(ip)
+        await ws.close(code=4001, reason="API key inválida ou ausente")
         return
 
     if streamer_data["id"] != streamer_id:
-        await ws.accept()
         await ws.close(code=4001, reason="API key não corresponde ao streamer_id")
         return
 
     if not streamer_data["approved"]:
-        await ws.accept()
         await ws.close(code=4003, reason="Streamer não aprovado. Aguarde aprovação do admin.")
         return
 
     # Conecta
     try:
         await manager.connect_field(ws, streamer_id, streamer_data, source, video, transport)
-        while True:
-            data = await ws.receive_text()
+        while (data := await _receive_text(ws)) is not None:
             await manager.handle_field_message(streamer_id, data, ws, source)
     except WebSocketDisconnect:
         pass
@@ -188,6 +292,7 @@ def main():
         host=settings.dashboard.host,
         port=settings.dashboard.port,
         access_log=False,  # Query strings include legacy API/pull keys.
+        ws_max_size=65536,  # telemetria cabe folgada; o padrão de 16 MiB vira amplificação
     )
 
 

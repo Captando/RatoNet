@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List
 
@@ -13,7 +15,8 @@ from pydantic import ValidationError
 from ratonet.common.logger import get_logger
 from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
-from ratonet.dashboard.geocoder import reverse_geocode
+from ratonet.dashboard import ratelimit
+from ratonet.dashboard.geocoder import clear_cached_location, reverse_geocode
 from ratonet.dashboard.models import (
     DashboardUpdate, GPSPosition, HardwareMetrics, HealthStatus,
     NetworkLink, StarlinkMetrics, Streamer, HealthState,
@@ -23,10 +26,25 @@ from ratonet.server.srt_receiver import PortAllocator, SRTLAReceiver
 
 log = get_logger("ws")
 
+MAX_DASHBOARD_CLIENTS = 1000
+MAX_DASHBOARD_PER_IP = 20  # sem isso, uma máquina só ocupa o teto global e tira o mapa do ar
+MAX_NETWORK_LINKS = 16
+BROADCAST_INTERVAL_S = 0.2
+CLOSE_TIMEOUT_S = 1.0
+
+
+async def close_quietly(ws: WebSocket, code: int, reason: str) -> None:
+    """Fecha sem deixar um cliente que não responde ao close travar quem chamou."""
+    try:
+        await asyncio.wait_for(ws.close(code=code, reason=reason), CLOSE_TIMEOUT_S)
+    except Exception:
+        pass
+
 
 class ConnectionManager:
     def __init__(self) -> None:
         self.dashboard_clients: List[WebSocket] = []
+        self._dashboards_per_ip: Counter = Counter()
         self.field_agents: Dict[str, WebSocket] = {}
         self.gps_agents: Dict[str, WebSocket] = {}
         self.streamers: Dict[str, Streamer] = {}
@@ -34,7 +52,10 @@ class ConnectionManager:
         self.port_allocator = PortAllocator(settings.srt.base_port, settings.srt.max_links,
                                             settings.srt.max_streamers)
         self.srtla_receivers: Dict[str, SRTLAReceiver] = {}
-        self._lock = asyncio.Lock()
+        # Lock por streamer: I/O lento de um (FFmpeg, close) não atrasa os outros.
+        self._locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._last_broadcast: Dict[str, float] = {}
+        self._pending_broadcasts: Dict[str, asyncio.Task] = {}
         self._geocoding: Dict[str, asyncio.Task] = {}
         self._gps_times: Dict[str, datetime] = {}
         self._gps_sources: Dict[str, str] = {}
@@ -49,7 +70,7 @@ class ConnectionManager:
         self._maintenance_task = asyncio.create_task(self._maintenance())
 
     async def stop(self) -> None:
-        tasks = list(self._geocoding.values())
+        tasks = list(self._geocoding.values()) + list(self._pending_broadcasts.values())
         if self._maintenance_task:
             tasks.append(self._maintenance_task)
         for task in tasks:
@@ -63,22 +84,44 @@ class ConnectionManager:
         self.field_agents.clear()
         self.gps_agents.clear()
         self.dashboard_clients.clear()
+        self._dashboards_per_ip.clear()
         self.streamers.clear()
         self.port_allocator.allocations.clear()
         self._gps_times.clear()
         self._gps_sources.clear()
         self._geocoding.clear()
+        self._pending_broadcasts.clear()
+        self._last_broadcast.clear()
 
-    async def connect_dashboard(self, ws: WebSocket) -> None:
+    @staticmethod
+    def public_view(streamer: Streamer) -> dict:
+        """Streamer como sai para o público: sem posição se ele a escondeu."""
+        data = streamer.model_dump(mode="json")
+        if not streamer.location_public:
+            data["gps"] = data["location_name"] = None
+        return data
+
+    async def connect_dashboard(self, ws: WebSocket) -> bool:
         await ws.accept()
+        ip = ratelimit.client_key(ws)
+        if (len(self.dashboard_clients) >= MAX_DASHBOARD_CLIENTS
+                or self._dashboards_per_ip[ip] >= MAX_DASHBOARD_PER_IP):
+            await ws.close(code=1013, reason="Dashboard lotado, tente mais tarde")
+            return False
         self.dashboard_clients.append(ws)
+        self._dashboards_per_ip[ip] += 1
         update = DashboardUpdate(type="full_sync", data={
-            "streamers": [s.model_dump(mode="json") for s in self.streamers.values()]})
+            "streamers": [self.public_view(s) for s in self.streamers.values()]})
         await ws.send_text(update.model_dump_json())
+        return True
 
     def disconnect_dashboard(self, ws: WebSocket) -> None:
         if ws in self.dashboard_clients:
             self.dashboard_clients.remove(ws)
+            ip = ratelimit.client_key(ws)
+            self._dashboards_per_ip[ip] -= 1
+            if self._dashboards_per_ip[ip] <= 0:
+                del self._dashboards_per_ip[ip]
 
     async def broadcast_to_dashboards(self, update: DashboardUpdate) -> None:
         data = update.model_dump_json()
@@ -88,29 +131,30 @@ class ConnectionManager:
                 await asyncio.wait_for(client.send_text(data), timeout=2)
             except Exception:
                 self.disconnect_dashboard(client)
+                await close_quietly(client, 1013, "Cliente lento")  # o navegador reconecta no onclose
 
         await asyncio.gather(*(send(c) for c in list(self.dashboard_clients)))
 
     def ensure_streamer(self, data: dict) -> Streamer:
         sid = data["id"]
         if sid not in self.streamers:
-            self.streamers[sid] = Streamer.model_validate({
-                k: v for k, v in data.items() if k in (
-                    "id", "name", "avatar_url", "color", "is_crown", "socials")
-            })
+            fields = {k: v for k, v in data.items() if k in (
+                "id", "name", "avatar_url", "color", "is_crown", "socials")}
+            fields["location_public"] = data.get("config", {}).get("public_location", True)
+            self.streamers[sid] = Streamer.model_validate(fields)
             self.streamers[sid].is_live = True
         return self.streamers[sid]
 
     async def connect_field(self, ws: WebSocket, streamer_id: str, streamer_data: dict,
                             source: str = "field", video: bool = False,
                             transport: str = "srt") -> None:
-        await ws.accept()
-        async with self._lock:
+        """Registra a sessão; o WebSocket já deve estar aceito e autenticado."""
+        async with self._locks[streamer_id]:
             sessions = self.gps_agents if source == "gps" else self.field_agents
             previous = sessions.get(streamer_id)
             sessions[streamer_id] = ws
             if previous and previous is not ws:
-                await previous.close(code=4000, reason="Sessão substituída")
+                await close_quietly(previous, 4000, "Sessão substituída")
             streamer = self.ensure_streamer(streamer_data)
             if source == "field":
                 await self._stop_video(streamer_id)
@@ -152,7 +196,7 @@ class ConnectionManager:
         self.port_allocator.release(streamer_id)
 
     async def disconnect_field(self, streamer_id: str, ws: WebSocket, source: str = "field") -> None:
-        async with self._lock:
+        async with self._locks[streamer_id]:
             sessions = self.gps_agents if source == "gps" else self.field_agents
             if sessions.get(streamer_id) is not ws:
                 return  # A late disconnect must not remove the replacement session.
@@ -168,12 +212,13 @@ class ConnectionManager:
                 return
         await self.broadcast_streamer(streamer_id)
 
-    async def remove_streamer(self, streamer_id: str) -> None:
-        async with self._lock:
+    async def remove_streamer(self, streamer_id: str, code: int = 1008,
+                              reason: str = "Removido pelo admin") -> None:
+        async with self._locks[streamer_id]:
             for sessions in (self.field_agents, self.gps_agents):
                 ws = sessions.pop(streamer_id, None)
                 if ws:
-                    await ws.close(code=1008, reason="Removido pelo admin")
+                    await close_quietly(ws, code, reason)
             await self._stop_video(streamer_id)
             await self._remove_live(streamer_id)
 
@@ -181,9 +226,11 @@ class ConnectionManager:
         self.streamers.pop(streamer_id, None)
         self._gps_times.pop(streamer_id, None)
         self._gps_sources.pop(streamer_id, None)
+        self._last_broadcast.pop(streamer_id, None)
         task = self._geocoding.pop(streamer_id, None)
         if task:
             task.cancel()
+        clear_cached_location(streamer_id)
         await self.broadcast_to_dashboards(DashboardUpdate(
             type="streamer_offline", data={"streamer_id": streamer_id}))
 
@@ -191,7 +238,31 @@ class ConnectionManager:
         streamer = self.streamers.get(streamer_id)
         if streamer:
             await self.broadcast_to_dashboards(DashboardUpdate(type="streamer_update", data={
-                "streamer_id": streamer_id, "streamer": streamer.model_dump(mode="json")}))
+                "streamer_id": streamer_id, "streamer": self.public_view(streamer)}))
+
+    def schedule_broadcast(self, streamer_id: str) -> None:
+        """Broadcast de telemetria: no máximo um por streamer a cada BROADCAST_INTERVAL_S.
+
+        O estado já foi atualizado; só o envio espera, e o último estado sempre sai.
+        """
+        if streamer_id not in self._pending_broadcasts:
+            self._pending_broadcasts[streamer_id] = asyncio.create_task(
+                self._throttled_broadcast(streamer_id))
+
+    async def _throttled_broadcast(self, streamer_id: str) -> None:
+        last = self._last_broadcast.get(streamer_id, 0.0)
+        await asyncio.sleep(max(0.0, last + BROADCAST_INTERVAL_S - time.monotonic()))
+        # Sai da fila antes de enviar: o que chegar durante o envio agenda o próximo.
+        self._pending_broadcasts.pop(streamer_id, None)
+        self._last_broadcast[streamer_id] = time.monotonic()
+        await self.broadcast_streamer(streamer_id)
+
+    async def set_location_public(self, streamer_id: str, public: bool) -> None:
+        """Aplica na hora a mudança feita pelo streamer durante a live."""
+        streamer = self.streamers.get(streamer_id)
+        if streamer and streamer.location_public != public:
+            streamer.location_public = public
+            await self.broadcast_streamer(streamer_id)
 
     async def update_gps(self, streamer_id: str, gps: GPSPosition,
                          recorded_at: datetime, source: str = "gps") -> bool:
@@ -237,7 +308,8 @@ class ConnectionManager:
             elif source == "field" and msg.type == MessageType.HARDWARE:
                 streamer.hardware = HardwareMetrics(**msg.data)
             elif source == "field" and msg.type == MessageType.NETWORK:
-                streamer.network_links = [NetworkLink(**link) for link in msg.data.get("links", [])]
+                streamer.network_links = [
+                    NetworkLink(**link) for link in msg.data.get("links", [])[:MAX_NETWORK_LINKS]]
             elif source == "field" and msg.type == MessageType.STARLINK:
                 streamer.starlink = StarlinkMetrics(**msg.data)
             else:
@@ -246,7 +318,7 @@ class ConnectionManager:
             log.warning("Telemetria inválida de %s", streamer_id)
             return
         streamer.updated_at = datetime.now(timezone.utc)
-        await self.broadcast_streamer(streamer_id)
+        self.schedule_broadcast(streamer_id)
 
     async def _update_location(self, streamer_id: str, gps: GPSPosition) -> None:
         location = await reverse_geocode(streamer_id, gps.lat, gps.lng)

@@ -1,5 +1,8 @@
 """Testes para modelos Pydantic."""
 
+import pytest
+from pydantic import ValidationError
+
 from ratonet.dashboard.models import (
     GPSPosition,
     HardwareMetrics,
@@ -81,15 +84,23 @@ def test_stream_destination():
     assert data["rtmp_url"] == "rtmp://live.twitch.tv/app/key123"
 
 
-def test_streamer_with_destinations():
-    """Streamer aceita stream_destinations."""
-    s = Streamer(
-        id="test-id",
-        name="Test",
-        stream_destinations=[
-            StreamDestination(platform="twitch", rtmp_url="rtmp://tw/key"),
-            StreamDestination(platform="youtube", rtmp_url="rtmp://yt/key", enabled=False),
-        ],
-    )
-    assert len(s.stream_destinations) == 2
-    assert s.stream_destinations[1].enabled is False
+def test_public_streamer_model_has_no_destinations():
+    """Stream keys nunca entram no modelo que vai para o broadcast público."""
+    assert "stream_destinations" not in Streamer.model_fields
+
+
+def test_register_request_limits_and_normalizes():
+    req = RegisterRequest(name="T", email="  Foo@Example.COM ")
+    assert req.email == "foo@example.com"
+    for bad in ({"email": "sem-arroba"}, {"email": "a@b"}, {"socials": ["x"] * 11},
+                {"socials": ["x" * 201]}, {"avatar_url": "http://example.com/a.png"},
+                {"avatar_url": "https://example.com/" + "a" * 500}):
+        with pytest.raises(ValidationError):
+            RegisterRequest(**{"name": "T", "email": "t@example.com", **bad})
+
+
+def test_telemetry_strings_are_bounded():
+    with pytest.raises(ValidationError):
+        NetworkLink(interface="x" * 33)
+    with pytest.raises(ValidationError):
+        GPSPosition(fix="x" * 17)

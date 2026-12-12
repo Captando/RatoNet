@@ -246,8 +246,9 @@ async function flushQueue() {
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
         const res = await fetch(
-          `${creds.serverUrl}/api/location?streamer_id=${creds.streamerId}&api_key=${encodeURIComponent(creds.apiKey)}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          `${creds.serverUrl}/api/location?streamer_id=${encodeURIComponent(creds.streamerId)}`,
+          { method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey}` },
             body: JSON.stringify(point.data), signal: controller.signal }
         );
         if (!res.ok) break;
@@ -266,11 +267,13 @@ function connectWS() {
   if (!creds || !tracking || (ws && ws.readyState < WebSocket.CLOSING)) return;
   const wsProto = creds.serverUrl.startsWith('https') ? 'wss' : 'ws';
   const host = creds.serverUrl.replace(/^https?:\/\//, '');
-  const url = `${wsProto}://${host}/ws/field/${creds.streamerId}?key=${encodeURIComponent(creds.apiKey)}&source=gps`;
+  const url = `${wsProto}://${host}/ws/field/${encodeURIComponent(creds.streamerId)}?source=gps`;
 
   try {
     ws = new WebSocket(url);
     ws.onopen = () => {
+      // A key vai na primeira mensagem, não na URL (que acaba em logs).
+      ws.send(JSON.stringify({ type: 'auth', key: creds.apiKey }));
       $statusDot.className = 'status-dot tracking';
       $statusText.textContent = 'Conectado + Rastreando';
       flushQueue();

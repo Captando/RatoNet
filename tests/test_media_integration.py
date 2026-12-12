@@ -44,6 +44,8 @@ async def test_negotiated_video_reaches_two_rtmp_destinations(tmp_path, monkeypa
     monkeypatch.setattr(settings.field, 'video_device', 'testsrc')
     monkeypatch.setattr(settings.field, 'video_resolution', '320x240')
     monkeypatch.setattr(settings.field, 'video_bitrate', '300k')
+    # Os receptores RTMP do teste escutam em 127.0.0.1, que a validação de destinos recusa.
+    monkeypatch.setattr(settings.rtmp, 'allow_private_hosts', True)
     manager = ConnectionManager()
     manager.port_allocator.base_port = free_port(socket.SOCK_DGRAM)
     manager.port_allocator.max_streamers = 1

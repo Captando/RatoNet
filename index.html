@@ -8,7 +8,7 @@
     <script src="/static/js/dom.js"></script>
 
     <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/vendor/tailwindcss-3.4.17.js"></script>
 
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,7 +18,9 @@
         rel="stylesheet">
 
     <!-- FontAwesome for Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+        integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw=="
+        crossorigin="anonymous" referrerpolicy="no-referrer">
 
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -627,6 +629,22 @@
         const sidebarList = document.getElementById('streamer-list');
         const defaultAvatar = "https://ui-avatars.com/api/?background=random&color=fff&name=";
 
+        function removeFromMap(id) {
+            if (markers[id]) map.removeLayer(markers[id]);
+            if (polylines[id]) map.removeLayer(polylines[id]);
+            delete markers[id];
+            delete polylines[id];
+            delete trails[id];
+        }
+
+        // Sem posição pública (privado, sem GPS ou sem fix em 0,0) não há marcador.
+        function publicLatLng(streamer) {
+            if (streamer.location_public === false || !streamer.gps) return null;
+            const lat = Number(streamer.gps.lat), lng = Number(streamer.gps.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+            return [lat, lng];
+        }
+
         // ============================================================
         // Atualizar telemetria no header + card
         // ============================================================
@@ -664,6 +682,9 @@
         // Renderização de streamers
         // ============================================================
         function renderStreamers(streamerList) {
+            const present = new Set((streamerList || []).map(s => s.id));
+            Object.keys(markers).forEach(id => { if (!present.has(id)) removeFromMap(id); });
+
             if (!streamerList || streamerList.length === 0) {
                 renderEmptyState();
                 updateTelemetry([]);
@@ -674,14 +695,14 @@
             updateTelemetry(streamerList);
 
             streamerList.forEach((streamer, index) => {
-                const latLng = [streamer.gps?.lat || 0, streamer.gps?.lng || 0];
+                const latLng = publicLatLng(streamer);
                 const speed = streamer.gps?.speed_kmh || 0;
                 const safeName = RatoNetUI.escapeHTML(streamer.name);
                 const safeColor = RatoNetUI.color(streamer.color);
                 const safeAvatar = RatoNetUI.escapeHTML(RatoNetUI.safeURL(streamer.avatar_url) || defaultAvatar + encodeURIComponent(streamer.name));
                 const speedText = speed > 0 ? `${Math.round(speed)} km/h` : '0 km/h';
-                const socials = (streamer.socials || []).map(s => socialIconMap[s]).filter(Boolean);
-                const healthScore = streamer.health ? streamer.health.score : null;
+                const socials = (streamer.socials || []).filter(s => Object.hasOwn(socialIconMap, s)).map(s => socialIconMap[s]);
+                const healthScore = streamer.health ? Number(streamer.health.score) : null;
                 const healthState = streamer.health ? streamer.health.state : 'unknown';
 
                 let healthColor = '#6b7280';
@@ -691,7 +712,9 @@
                 else if (healthState === 'down') healthColor = '#6b7280';
 
                 // --- Marcador no mapa ---
-                if (latLng[0] !== 0 || latLng[1] !== 0) {
+                if (!latLng) {
+                    removeFromMap(streamer.id);
+                } else {
                     if (!trails[streamer.id]) trails[streamer.id] = [];
                     const trail = trails[streamer.id];
                     const lastPt = trail.length > 0 ? trail[trail.length - 1] : null;
@@ -710,26 +733,26 @@
                             lineJoin: 'round'
                         }).addTo(map);
                     }
-                }
 
-                if (markers[streamer.id]) {
-                    markers[streamer.id].setLatLng(latLng);
-                } else {
-                    const customIcon = L.divIcon({
-                        className: '',
-                        html: `
-                            <div class="streamer-marker" style="--marker-color: ${safeColor}">
-                                <div class="streamer-avatar-wrapper">
-                                    <img src="${safeAvatar}" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="streamer-avatar" alt="${safeName}">
-                                    <div class="streamer-status-dot" style="background-color: ${streamer.is_live ? '#ef4444' : '#6b7280'}"></div>
+                    if (markers[streamer.id]) {
+                        markers[streamer.id].setLatLng(latLng);
+                    } else {
+                        const customIcon = L.divIcon({
+                            className: '',
+                            html: `
+                                <div class="streamer-marker" style="--marker-color: ${safeColor}">
+                                    <div class="streamer-avatar-wrapper">
+                                        <img src="${safeAvatar}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="streamer-avatar" alt="${safeName}">
+                                        <div class="streamer-status-dot" style="background-color: ${streamer.is_live ? '#ef4444' : '#6b7280'}"></div>
+                                    </div>
+                                    <div class="streamer-name-tag">${RatoNetUI.escapeHTML(streamer.name.split(' ')[0])}</div>
                                 </div>
-                                <div class="streamer-name-tag">${RatoNetUI.escapeHTML(streamer.name.split(' ')[0])}</div>
-                            </div>
-                        `,
-                        iconSize: [60, 60],
-                        iconAnchor: [30, 30]
-                    });
-                    markers[streamer.id] = L.marker(latLng, { icon: customIcon }).addTo(map);
+                            `,
+                            iconSize: [60, 60],
+                            iconAnchor: [30, 30]
+                        });
+                        markers[streamer.id] = L.marker(latLng, { icon: customIcon }).addTo(map);
+                    }
                 }
 
                 // --- Item na Sidebar ---
@@ -742,10 +765,10 @@
                     : '';
 
                 const listItemHtml = `
-                    <div class="flex p-2.5 rounded-xl hover:bg-white/5 cursor-pointer transition-colors group" onclick="map.setView([${latLng[0]}, ${latLng[1]}], 14)">
+                    <div class="flex p-2.5 rounded-xl hover:bg-white/5 cursor-pointer transition-colors group" ${latLng ? `onclick="map.setView([${latLng[0]}, ${latLng[1]}], 14)"` : ''}>
                         <div class="relative flex-shrink-0 mr-3">
                             <div class="w-10 h-10 rounded-full flex items-center justify-center overflow-hidden" style="background-color: ${safeColor}">
-                                <img src="${safeAvatar}" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="w-[36px] h-[36px] rounded-full object-cover border-2 border-black" alt="${safeName}">
+                                <img src="${safeAvatar}" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='/static/pwa/icon-192.svg'" class="w-[36px] h-[36px] rounded-full object-cover border-2 border-black" alt="${safeName}">
                             </div>
                         </div>
                         <div class="flex-1 min-w-0">
@@ -772,6 +795,14 @@
         let ws = null;
         let wsReconnectTimer = null;
 
+        // Um render por frame, por mais mensagens que cheguem.
+        let renderPending = false;
+        function scheduleRender() {
+            if (renderPending) return;
+            renderPending = true;
+            requestAnimationFrame(() => { renderPending = false; renderStreamers(streamers); });
+        }
+
         function connectWebSocket() {
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${protocol}//${location.host}/ws/dashboard`;
@@ -789,7 +820,7 @@
 
                     if (msg.type === 'full_sync' && msg.data.streamers) {
                         streamers = msg.data.streamers;
-                        renderStreamers(streamers);
+                        scheduleRender();
                     } else if (msg.type === 'streamer_update' && msg.data.streamer) {
                         const idx = streamers.findIndex(s => s.id === msg.data.streamer_id);
                         if (idx !== -1) {
@@ -797,7 +828,7 @@
                         } else {
                             streamers.push(msg.data.streamer);
                         }
-                        renderStreamers(streamers);
+                        scheduleRender();
                     } else if (msg.type === 'streamer_online' && msg.data.streamer) {
                         const existing = streamers.findIndex(s => s.id === msg.data.streamer.id);
                         if (existing !== -1) {
@@ -805,22 +836,11 @@
                         } else {
                             streamers.push(msg.data.streamer);
                         }
-                        renderStreamers(streamers);
+                        scheduleRender();
                     } else if (msg.type === 'streamer_offline' && msg.data.streamer_id) {
                         const idx = streamers.findIndex(s => s.id === msg.data.streamer_id);
-                        if (idx !== -1) {
-                            if (markers[msg.data.streamer_id]) {
-                                map.removeLayer(markers[msg.data.streamer_id]);
-                                delete markers[msg.data.streamer_id];
-                            }
-                            if (polylines[msg.data.streamer_id]) {
-                                map.removeLayer(polylines[msg.data.streamer_id]);
-                                delete polylines[msg.data.streamer_id];
-                            }
-                            delete trails[msg.data.streamer_id];
-                            streamers.splice(idx, 1);
-                        }
-                        renderStreamers(streamers);
+                        if (idx !== -1) streamers.splice(idx, 1);
+                        scheduleRender();
                     }
                 } catch (e) {
                     console.warn('[RatoNet] Erro ao processar mensagem:', e);

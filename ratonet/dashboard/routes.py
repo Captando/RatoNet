@@ -2,43 +2,81 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+import asyncio
+import sqlite3
+from collections import defaultdict
+from typing import Annotated, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 
 from ratonet.common.logger import get_logger
-from ratonet.config import settings
-from ratonet.dashboard import db
+from ratonet.config import DEFAULT_SERVER_WS_URL, settings
+from ratonet.dashboard import db, ratelimit
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field
 
 from ratonet.dashboard.geocoder import get_cached_location
-from ratonet.dashboard.models import DashboardUpdate, GPSPosition, ProfileUpdate, RegisterRequest, RegisterResponse, StreamDestination, StreamerPublic
+from ratonet.dashboard.models import (
+    MAX_STREAM_DESTINATIONS, DashboardUpdate, GPSPosition, ProfileUpdate, RegisterRequest,
+    RegisterResponse, StreamDestination, StreamerPublic,
+)
 from ratonet.dashboard.ws_handler import manager
 
 log = get_logger("routes")
 router = APIRouter(prefix="/api")
 
+# Read-modify-write do config: sem o lock, dois PUTs simultâneos perdem um dos dois.
+# shortcut: lock em memória e por processo; trocar por transação no banco se rodar mais de um worker
+_config_locks: Dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+def _server_ws_url(request: Request) -> str:
+    """URL do /ws/field: a configurada, ou derivada da própria requisição."""
+    if settings.field.server_ws_url != DEFAULT_SERVER_WS_URL:
+        return settings.field.server_ws_url
+    scheme = "wss" if request.url.scheme == "https" else "ws"
+    return f"{scheme}://{request.url.netloc}/ws/field"
+
+
+async def _update_config(streamer_id: str, **changes) -> None:
+    async with _config_locks[streamer_id]:
+        current = await db.get_streamer_by_id(streamer_id, db_path=settings.database.path)
+        config = current.get("config", {}) if current else {}
+        config.update(changes)
+        await db.update_streamer(streamer_id, db_path=settings.database.path, config=config)
+
+
+def _location_public(streamer: dict) -> bool:
+    return streamer.get("config", {}).get("public_location", True)
+
 
 # --- Registro ---
 
 @router.post("/register", response_model=RegisterResponse)
-async def register_streamer(req: RegisterRequest):
+async def register_streamer(req: RegisterRequest, request: Request):
     """Cadastra novo streamer na plataforma."""
+    ip = ratelimit.client_key(request)
+    if ratelimit.register_limit.blocked(ip):
+        raise HTTPException(status_code=429, detail="Muitos cadastros deste IP. Tente mais tarde.")
+    ratelimit.register_limit.hit(ip)
+
     existing = await db.get_streamer_by_email(req.email, db_path=settings.database.path)
     if existing:
         raise HTTPException(status_code=409, detail="Email já cadastrado")
 
-    result = await db.create_streamer(
-        name=req.name,
-        email=req.email,
-        avatar_url=req.avatar_url,
-        color=req.color,
-        socials=req.socials,
-        auto_approve=settings.database.auto_approve,
-        db_path=settings.database.path,
-    )
+    try:
+        result = await db.create_streamer(
+            name=req.name,
+            email=req.email,
+            avatar_url=req.avatar_url,
+            color=req.color,
+            socials=req.socials,
+            auto_approve=settings.database.auto_approve,
+            db_path=settings.database.path,
+        )
+    except sqlite3.IntegrityError:  # cadastro concorrente com o mesmo email
+        raise HTTPException(status_code=409, detail="Email já cadastrado")
 
     msg = "Cadastro realizado! Aguardando aprovação do admin."
     if settings.database.auto_approve:
@@ -50,28 +88,42 @@ async def register_streamer(req: RegisterRequest):
         api_key=result["api_key"],
         pull_key=result.get("pull_key", ""),
         approved=result["approved"],
-        server_url=settings.field.server_ws_url,
+        server_url=_server_ws_url(request),
         message=msg,
     )
 
 
 # --- Perfil do Streamer (autenticado por api_key) ---
 
-async def _get_current_streamer(api_key: str):
-    """Autentica streamer pela API key."""
-    if not api_key:
+async def _get_current_streamer(
+    request: Request,
+    authorization: str = Header(default=""),
+    api_key: str = Query(default="", description="Legado: prefira Authorization: Bearer <api_key>"),
+):
+    """Autentica streamer pela API key (header Bearer; query api_key como legado)."""
+    scheme, _, value = authorization.partition(" ")
+    key = value.strip() if scheme.lower() == "bearer" else api_key
+    if not key:
         raise HTTPException(status_code=401, detail="API key obrigatória")
-    streamer = await db.get_streamer_by_api_key(api_key, db_path=settings.database.path)
+    streamer = await db.get_streamer_by_api_key(key, db_path=settings.database.path)
     if not streamer:
+        # Bloqueia só a falha: a key válida passa mesmo de um IP compartilhado (CGNAT do 4G).
+        ip = ratelimit.client_key(request)
+        if ratelimit.api_key_failures.blocked(ip):
+            raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde alguns minutos.")
+        ratelimit.api_key_failures.hit(ip)
         raise HTTPException(status_code=401, detail="API key inválida")
     return streamer
 
 
+CurrentStreamer = Annotated[dict, Depends(_get_current_streamer)]
+
+
 @router.get("/me")
-async def get_my_profile(api_key: str = Query(..., description="Sua API key")):
+async def get_my_profile(streamer: CurrentStreamer):
     """Retorna dados do próprio streamer."""
-    streamer = await _get_current_streamer(api_key)
     safe = {k: v for k, v in streamer.items() if k != "api_key"}
+    safe["public_location"] = _location_public(streamer)
     live = manager.streamers.get(streamer["id"])
     if live:
         safe["is_live"] = True
@@ -84,29 +136,49 @@ async def get_my_profile(api_key: str = Query(..., description="Sua API key")):
 
 
 @router.put("/me")
-async def update_my_profile(
-    update: ProfileUpdate,
-    api_key: str = Query(..., description="Sua API key"),
-):
+async def update_my_profile(update: ProfileUpdate, streamer: CurrentStreamer):
     """Atualiza perfil do streamer."""
-    streamer = await _get_current_streamer(api_key)
     updates = update.model_dump(exclude_none=True)
     if not updates:
         raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
-    await db.update_streamer(streamer["id"], db_path=settings.database.path, **updates)
-    return {"message": "Perfil atualizado", "updated": list(updates.keys())}
+    updated = list(updates.keys())
+    public_location = updates.pop("public_location", None)
+    if public_location is not None:
+        await _update_config(streamer["id"], public_location=public_location)
+        await manager.set_location_public(streamer["id"], public_location)
+    if updates:
+        await db.update_streamer(streamer["id"], db_path=settings.database.path, **updates)
+    return {"message": "Perfil atualizado", "updated": updated}
+
+
+@router.post("/me/rotate-key")
+async def rotate_api_key(streamer: CurrentStreamer):
+    """Gera nova API key; a atual deixa de valer e as sessões ao vivo caem."""
+    new_key = await db.rotate_key(streamer["id"], "api_key", db_path=settings.database.path)
+    await manager.remove_streamer(streamer["id"], code=4001, reason="API key rotacionada")
+    log.info("API key rotacionada: %s (%s)", streamer["name"], streamer["id"])
+    return {"api_key": new_key}
+
+
+@router.post("/me/rotate-pull-key")
+async def rotate_pull_key(streamer: CurrentStreamer):
+    """Gera nova pull key; as URLs de overlay antigas param de funcionar."""
+    new_key = await db.rotate_key(streamer["id"], "pull_key", db_path=settings.database.path)
+    log.info("Pull key rotacionada: %s (%s)", streamer["name"], streamer["id"])
+    return {"pull_key": new_key}
 
 
 @router.get("/me/config")
-async def get_my_field_config(api_key: str = Query(..., description="Sua API key")):
+async def get_my_field_config(streamer: CurrentStreamer, request: Request):
     """Retorna configuração pronta para o field agent."""
-    streamer = await _get_current_streamer(api_key)
+    api_key = streamer["api_key"]
+    server_ws_url = _server_ws_url(request)
     return {
         "streamer_id": streamer["id"],
-        "server_ws_url": settings.field.server_ws_url,
+        "server_ws_url": server_ws_url,
         "api_key": api_key,
         "env_content": (
-            f"FIELD_SERVER_WS_URL={settings.field.server_ws_url}\n"
+            f"FIELD_SERVER_WS_URL={server_ws_url}\n"
             f"FIELD_STREAMER_ID={streamer['id']}\n"
             f"FIELD_API_KEY={api_key}\n"
             f"FIELD_TELEMETRY_INTERVAL_S=1.0\n"
@@ -127,9 +199,8 @@ def _mask_rtmp_url(url: str) -> str:
 
 
 @router.get("/me/destinations")
-async def get_my_destinations(api_key: str = Query(..., description="Sua API key")):
+async def get_my_destinations(streamer: CurrentStreamer):
     """Lista destinos de stream configurados."""
-    streamer = await _get_current_streamer(api_key)
     config = streamer.get("config", {})
     destinations = config.get("stream_destinations", [])
     # Mascara as URLs RTMP
@@ -145,22 +216,18 @@ async def get_my_destinations(api_key: str = Query(..., description="Sua API key
 
 @router.put("/me/destinations")
 async def update_my_destinations(
-    destinations: List[StreamDestination],
-    api_key: str = Query(..., description="Sua API key"),
+    destinations: Annotated[List[StreamDestination], Body(max_length=MAX_STREAM_DESTINATIONS)],
+    streamer: CurrentStreamer,
 ):
     """Atualiza lista de destinos de stream (Twitch, YouTube, etc.)."""
-    streamer = await _get_current_streamer(api_key)
-    config = streamer.get("config", {})
-    config["stream_destinations"] = [d.model_dump() for d in destinations]
-    await db.update_streamer(streamer["id"], db_path=settings.database.path, config=config)
+    await _update_config(streamer["id"], stream_destinations=[d.model_dump() for d in destinations])
     log.info("Destinations atualizados para %s: %d destinos", streamer["name"], len(destinations))
     return {"message": "Destinos atualizados", "count": len(destinations)}
 
 
 @router.get("/me/destinations/full")
-async def get_my_destinations_full(api_key: str = Query(..., description="Sua API key")):
+async def get_my_destinations_full(streamer: CurrentStreamer):
     """Lista destinos de stream SEM mascarar (para o painel do streamer editar)."""
-    streamer = await _get_current_streamer(api_key)
     config = streamer.get("config", {})
     destinations = config.get("stream_destinations", [])
     return {"destinations": destinations}
@@ -169,27 +236,20 @@ async def get_my_destinations_full(api_key: str = Query(..., description="Sua AP
 # --- LivePix ---
 
 class LivePixToken(BaseModel):
-    token: str
+    token: str = Field(max_length=512)
 
 
 @router.get("/me/livepix")
-async def get_my_livepix(api_key: str = Query(..., description="Sua API key")):
+async def get_my_livepix(streamer: CurrentStreamer):
     """Retorna token LivePix configurado."""
-    streamer = await _get_current_streamer(api_key)
     config = streamer.get("config", {})
     return {"token": config.get("livepix_token", "")}
 
 
 @router.put("/me/livepix")
-async def update_my_livepix(
-    data: LivePixToken,
-    api_key: str = Query(..., description="Sua API key"),
-):
+async def update_my_livepix(data: LivePixToken, streamer: CurrentStreamer):
     """Salva token LivePix no config."""
-    streamer = await _get_current_streamer(api_key)
-    config = streamer.get("config", {})
-    config["livepix_token"] = data.token
-    await db.update_streamer(streamer["id"], db_path=settings.database.path, config=config)
+    await _update_config(streamer["id"], livepix_token=data.token)
     return {"message": "Token LivePix salvo"}
 
 
@@ -209,6 +269,7 @@ async def get_streamers():
             "color": s["color"],
             "is_crown": s["is_crown"],
             "socials": s["socials"],
+            "location_public": _location_public(s),
         }
         live = manager.streamers.get(s["id"])
         if live:
@@ -221,6 +282,8 @@ async def get_streamers():
             entry["updated_at"] = live.updated_at.isoformat()
         else:
             entry["is_live"] = False
+        if not entry["location_public"]:
+            entry["gps"] = entry["location_name"] = None
         result.append(entry)
 
     return result
@@ -236,12 +299,15 @@ async def get_streamer(streamer_id: str):
         raise HTTPException(status_code=403, detail="Streamer não aprovado")
 
     result = StreamerPublic.model_validate(s).model_dump(mode="json")
+    result["location_public"] = _location_public(s)
     live = manager.streamers.get(streamer_id)
     if live:
         result["is_live"] = True
         result["gps"] = live.gps.model_dump()
     else:
         result["is_live"] = False
+    if not result["location_public"]:
+        result["gps"] = result["location_name"] = None
     return result
 
 
@@ -299,12 +365,11 @@ class LocationPush(BaseModel):
 @router.post("/location")
 async def push_location(
     location: LocationPush,
+    streamer_db: CurrentStreamer,
     streamer_id: str = Query(...),
-    api_key: str = Query(...),
 ):
     """Push GPS via REST (fallback para quando WebSocket não está disponível)."""
-    streamer_db = await db.get_streamer_by_api_key(api_key, db_path=settings.database.path)
-    if not streamer_db or streamer_db["id"] != streamer_id:
+    if streamer_db["id"] != streamer_id:
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
     if not streamer_db["approved"]:
         raise HTTPException(status_code=403, detail="Streamer não aprovado")
@@ -320,7 +385,7 @@ async def push_location(
     accepted = await manager.update_gps(
         streamer_id, GPSPosition(**location.model_dump()), recorded_at)
     if accepted:
-        await manager.broadcast_streamer(streamer_id)
+        manager.schedule_broadcast(streamer_id)
     return {"accepted": accepted, "message": "Localização processada"}
 
 
@@ -336,8 +401,8 @@ async def get_health():
 @router.get("/status")
 async def get_status():
     """Status geral do sistema."""
-    total_registered = len(await db.list_streamers(db_path=settings.database.path))
-    total_approved = len(await db.list_streamers(approved_only=True, db_path=settings.database.path))
+    total_registered = await db.count_streamers(db_path=settings.database.path)
+    total_approved = await db.count_streamers(approved_only=True, db_path=settings.database.path)
     return {
         "streamers_registered": total_registered,
         "streamers_approved": total_approved,

@@ -10,10 +10,12 @@ Guia o streamer pelo processo de configuração:
 from __future__ import annotations
 
 import json
-import os
+import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
+from urllib.parse import urlsplit
 
 from ratonet.common.logger import get_logger
 
@@ -21,6 +23,29 @@ log = get_logger("setup")
 
 # Diretório onde o .env será salvo
 ENV_FILE = Path(".env")
+
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def is_insecure_ws(url: str) -> bool:
+    """ws:// fora do loopback manda a API key e a senha SRT em claro."""
+    parts = urlsplit(url)
+    return parts.scheme == "ws" and parts.hostname not in LOOPBACK_HOSTS
+
+
+def _check_credentials(streamer_id: str, api_key: str) -> str:
+    """Valida ID e key antes de irem para o .env; devolve o ID na forma canônica."""
+    if not re.fullmatch(r"rn_[A-Za-z0-9_-]{20,}", str(api_key)):
+        raise ValueError("API key em formato inesperado")
+    # uuid.UUID tolera espaços e chaves; a forma canônica não deixa passar quebra de linha.
+    return str(uuid.UUID(str(streamer_id)))
+
+
+def _write_private(path: Path, content: str) -> None:
+    """Grava com 0600, inclusive quando o arquivo já existia com outra permissão."""
+    path.touch(mode=0o600, exist_ok=True)
+    path.chmod(0o600)
+    path.write_text(content)
 
 
 def _input_required(prompt: str) -> str:
@@ -54,17 +79,28 @@ def step_server_config() -> Dict[str, str]:
     print("=" * 50)
     print()
 
-    server_url = _input_required(
-        "  URL do servidor RatoNet\n"
-        "  (ex: ws://seu-servidor:8000/ws/field)\n"
-        "  > "
-    )
+    while True:
+        server_url = _input_required(
+            "  URL do servidor RatoNet\n"
+            "  (ex: wss://seu-dominio/ws/field)\n"
+            "  > "
+        )
+        if any(c.isspace() or ord(c) < 32 for c in server_url):
+            print("  [!] A URL não pode ter espaços ou quebras de linha.")
+            continue
 
-    # Normaliza URL
-    if not server_url.startswith(("ws://", "wss://")):
-        server_url = "ws://" + server_url
-    if not server_url.endswith("/ws/field"):
-        server_url = server_url.rstrip("/") + "/ws/field"
+        # Normaliza URL
+        if not server_url.startswith(("ws://", "wss://")):
+            server_url = "wss://" + server_url
+        if not server_url.endswith("/ws/field"):
+            server_url = server_url.rstrip("/") + "/ws/field"
+
+        if not is_insecure_ws(server_url):
+            break
+        print("  [!] ws:// não tem criptografia: a API key e a senha SRT trafegam em claro.")
+        print("      Use wss:// (HTTPS) sempre que o servidor não estiver nesta máquina.")
+        if _yes_no("  Continuar mesmo assim?", default=False):
+            break
 
     print()
     print("  Você já tem um cadastro na RatoNet?")
@@ -85,6 +121,12 @@ def step_server_config() -> Dict[str, str]:
         streamer_id, api_key = _register_streamer(
             server_url, name, email, avatar_url, color
         )
+
+    try:
+        streamer_id = _check_credentials(streamer_id, api_key)
+    except ValueError as e:
+        print(f"\n  [ERRO] ID ou API key inválidos: {e}")
+        sys.exit(1)
 
     return {
         "server_url": server_url,
@@ -266,11 +308,6 @@ FIELD_STARLINK_ADDR=192.168.100.1:9200
 # FIELD_VIDEO_BITRATE=4000k
 # FIELD_VIDEO_RESOLUTION=1920x1080
 # FIELD_VIDEO_CODEC=h264
-
-# SRT
-# SRT_BASE_PORT=9000
-# SRT_LATENCY_MS=500
-# SRT_PASSPHRASE=
 """
 
     # Verifica se já existe .env
@@ -279,12 +316,12 @@ FIELD_STARLINK_ADDR=192.168.100.1:9200
         overwrite = _yes_no("  Sobrescrever?", default=False)
         if not overwrite:
             alt_path = Path(".env.ratonet")
-            alt_path.write_text(env_content)
+            _write_private(alt_path, env_content)
             print(f"  Configuração salva em: {alt_path.resolve()}")
             print(f"  Copie para .env quando quiser usar: cp {alt_path} .env")
             return
 
-    ENV_FILE.write_text(env_content)
+    _write_private(ENV_FILE, env_content)
     print(f"  Configuração salva em: {ENV_FILE.resolve()}")
 
 
@@ -294,16 +331,11 @@ def step_summary(config: Dict[str, str]) -> None:
     print("  SETUP COMPLETO!")
     print("=" * 50)
     print()
-    print("  Para iniciar o field agent:")
+    print("  Para iniciar o field agent (lê ID, key e servidor do .env):")
     print()
-    print(f"    python -m ratonet.field.main \\")
-    print(f"      --id {config['streamer_id']} \\")
-    print(f"      --key {config['api_key']} \\")
-    print(f"      --server {config['server_url']}")
-    print()
-    print("  Ou simplesmente (lê do .env):")
-    print()
-    print("    python -m ratonet.field.main")
+    # O agente recusa ws:// fora do loopback sem a flag; quem confirmou no passo 1 precisa dela.
+    flag = " --allow-insecure" if is_insecure_ws(config["server_url"]) else ""
+    print(f"    python -m ratonet.field.main{flag}")
     print()
     print("  Dica: para habilitar vídeo, adicione --video")
     print()

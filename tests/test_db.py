@@ -137,3 +137,27 @@ async def test_delete_streamer(db_path):
 
     found = await get_streamer_by_id(result["id"], db_path=db_path)
     assert found is None
+
+
+@pytest.mark.asyncio
+async def test_db_file_is_private(db_path):
+    """O arquivo guarda chaves em claro: só o dono lê."""
+    assert os.stat(db_path).st_mode & 0o777 == 0o600
+
+
+@pytest.mark.asyncio
+async def test_email_lookup_ignores_case(db_path):
+    await create_streamer(name="Old", email="Legacy@Test.com", db_path=db_path)
+    assert await get_streamer_by_email("legacy@test.com", db_path=db_path) is not None
+
+
+@pytest.mark.asyncio
+async def test_count_and_rotate(db_path):
+    from ratonet.dashboard.db import count_streamers, rotate_key
+    s = await create_streamer(name="Rot", email="rot@test.com", auto_approve=True, db_path=db_path)
+    await create_streamer(name="Pend", email="pend@test.com", db_path=db_path)
+    assert await count_streamers(db_path=db_path) == 2
+    assert await count_streamers(approved_only=True, db_path=db_path) == 1
+    new_key = await rotate_key(s["id"], "api_key", db_path=db_path)
+    assert await get_streamer_by_api_key(s["api_key"], db_path=db_path) is None
+    assert (await get_streamer_by_api_key(new_key, db_path=db_path))["id"] == s["id"]

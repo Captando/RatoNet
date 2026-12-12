@@ -8,9 +8,13 @@ import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlsplit, parse_qs
 
+from pydantic import ValidationError
+
 from ratonet.common.logger import get_logger
 from ratonet.config import settings
-from ratonet.dashboard.models import HealthState, HealthStatus, StreamDestination
+from ratonet.dashboard.models import (
+    MAX_STREAM_DESTINATIONS, HealthState, HealthStatus, StreamDestination,
+)
 
 log = get_logger("relay")
 
@@ -27,6 +31,7 @@ class RTMPRelay:
         self._error_task: Optional[asyncio.Task] = None
         self._running = False
         self._restart_count = 0
+        self._launched_at = 0.0
         self.last_frame_at = 0.0
         self.started_at = 0.0
         self.bitrate_kbps = 0.0
@@ -60,6 +65,7 @@ class RTMPRelay:
         self._task = asyncio.create_task(self._supervise())
 
     async def _launch(self) -> None:
+        self._launched_at = time.monotonic()
         self._process = await asyncio.create_subprocess_exec(
             *self._build_command(), stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -99,6 +105,9 @@ class RTMPRelay:
                     await self._error_task
                 if not self._running:
                     break
+                # Só falhas seguidas aumentam o backoff; um FFmpeg que ficou de pé recomeça do zero.
+                if time.monotonic() - self._launched_at > 60:
+                    self._restart_count = 0
                 self._restart_count += 1
                 log.warning("[%s] FFmpeg terminou (%s); reconectando", self.name, code)
                 await asyncio.sleep(min(2 ** min(self._restart_count, 4), 15))
@@ -159,8 +168,18 @@ class StreamerRelayManager:
         passphrase: str, localhost: bool = False,
     ) -> None:
         await self.stop_for_streamer(streamer_id)
-        validated = [StreamDestination.model_validate(d) for d in destinations]
-        urls = [d.rtmp_url for d in validated if d.enabled]
+        urls = []
+        # Configs antigas no banco podem ter mais destinos ou URLs que a validação atual recusa.
+        for index, raw in enumerate(destinations[:MAX_STREAM_DESTINATIONS]):
+            try:
+                destination = StreamDestination.model_validate(raw)
+            except ValidationError as e:
+                # Sem o valor de entrada: a URL contém a stream key.
+                log.warning("[%s] Destino RTMP %d ignorado: %s", streamer_id, index,
+                            e.errors(include_input=False)[0]["msg"])
+                continue
+            if destination.enabled:
+                urls.append(destination.rtmp_url)
         host = "127.0.0.1" if localhost else "0.0.0.0"
         params = urlencode({"mode": "listener", "latency": settings.srt.latency_ms * 1000,
                             "passphrase": passphrase, "pbkeylen": 16, "lossmaxttl": 40})

@@ -6,17 +6,26 @@ services:
       - "9000-9099:9000-9099/udp"  # SRT (até 25 streamers × 4 links)
     volumes:
       - ./data:/app/data
-      - ./.env:/app/.env:ro
+    # Variáveis de ambiente em vez de montar o arquivo: o usuário sem root não precisa lê-lo.
+    env_file: .env
     environment:
       - DB_PATH=/app/data/ratonet.db
       - DASHBOARD_STATIC_DIR=/app
+      # Confia no X-Forwarded-For só do Caddy e do host (redes padrão do Docker), para o rate
+      # limit ver o IP real. Com "*" o uvicorn pegaria o 1º IP do header, que o cliente escolhe.
+      - FORWARDED_ALLOW_IPS=127.0.0.1,172.16.0.0/12,192.168.0.0/16
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
   caddy:
     image: caddy:2-alpine
     profiles: ["https"]
-    ports:
-      - "80:80"
-      - "443:443"
+    # Rede do host: pela porta publicada, o docker-proxy entrega conexões IPv6 com o IP do
+    # gateway, e todo visitante IPv6 cairia no mesmo balde do rate limit e do teto por IP.
+    network_mode: host
     environment:
       RATONET_DOMAIN: ${RATONET_DOMAIN:-localhost}
     volumes:

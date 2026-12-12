@@ -1,5 +1,11 @@
 'use strict';
 
+const GPS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function isExpired(data) {
+  return Date.now() - Date.parse(data.recorded_at) > GPS_MAX_AGE_MS;
+}
+
 class GPSQueue {
   constructor(owner) {
     this.owner = owner;
@@ -27,6 +33,7 @@ class GPSQueue {
   }
 
   async add(data) {
+    if (isExpired(data)) return;
     return this.transaction('readwrite', store => {
       store.add({ owner: this.owner, data });
       const request = store.index('owner').getAllKeys(this.owner);
@@ -37,9 +44,16 @@ class GPSQueue {
   }
 
   async list() {
-    return this.transaction('readonly', (store, done) => {
+    return this.transaction('readwrite', (store, done) => {
       const request = store.index('owner').getAll(this.owner);
-      request.onsuccess = () => done(request.result);
+      request.onsuccess = () => {
+        const fresh = [];
+        for (const record of request.result) {
+          if (isExpired(record.data)) store.delete(record.id);
+          else fresh.push(record);
+        }
+        done(fresh);
+      };
     });
   }
 

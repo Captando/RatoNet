@@ -101,3 +101,69 @@ async def test_gps_only_presence_expires(manager):
         assert not manager.streamers
     finally:
         settings.health.check_interval_s = old
+
+
+async def test_telemetry_broadcast_is_throttled_but_last_state_is_sent(manager):
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    manager.broadcast_streamer = AsyncMock()
+    for cpu in range(1, 6):
+        await manager.handle_field_message('streamer', json.dumps({
+            'type': 'hardware', 'streamer_id': 'streamer', 'data': {'cpu_percent': cpu}}), ws)
+    assert manager.streamers['streamer'].hardware.cpu_percent == 5  # estado sempre atualizado
+    await asyncio.sleep(0.01)
+    assert manager.broadcast_streamer.await_count == 1
+    await manager.handle_field_message('streamer', json.dumps({
+        'type': 'hardware', 'streamer_id': 'streamer', 'data': {'cpu_percent': 6}}), ws)
+    await asyncio.sleep(0.05)
+    assert manager.broadcast_streamer.await_count == 1  # ainda dentro da janela
+    await asyncio.sleep(0.25)
+    assert manager.broadcast_streamer.await_count == 2
+
+
+async def test_network_links_are_capped(manager):
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    links = [{'interface': f'eth{i}'} for i in range(100)]
+    await manager.handle_field_message('streamer', json.dumps({
+        'type': 'network', 'streamer_id': 'streamer', 'data': {'links': links}}), ws)
+    assert len(manager.streamers['streamer'].network_links) == 16
+
+
+async def test_unresponsive_previous_session_does_not_block(manager, monkeypatch):
+    from ratonet.dashboard import ws_handler
+    monkeypatch.setattr(ws_handler, 'CLOSE_TIMEOUT_S', 0.5)
+
+    async def never_answers_close(**kwargs):
+        await asyncio.sleep(10)
+
+    hung = AsyncMock()
+    hung.close.side_effect = never_answers_close
+    await manager.connect_field(hung, 'streamer', profile())
+    other = {'id': 'other', 'name': 'Other', 'config': {}}
+    replacement = asyncio.create_task(manager.connect_field(AsyncMock(), 'streamer', profile()))
+    await asyncio.sleep(0.01)
+    assert not replacement.done()  # está esperando o close travado
+    # Outro streamer não espera o close travado (lock por streamer)
+    await asyncio.wait_for(manager.connect_field(AsyncMock(), 'other', other), 0.1)
+    await asyncio.wait_for(replacement, 2)  # o timeout curto libera a substituição
+    assert manager.field_agents['streamer'] is not hung
+
+
+async def test_slow_dashboard_client_is_dropped_and_closed(manager):
+    slow, ok = AsyncMock(), AsyncMock()
+    slow.send_text.side_effect = RuntimeError('broken pipe')
+    manager.dashboard_clients.extend([slow, ok])
+    manager.ensure_streamer(profile())
+    await manager.broadcast_streamer('streamer')
+    assert manager.dashboard_clients == [ok]
+    slow.close.assert_awaited_once()
+
+
+async def test_session_end_forgets_cached_location(manager):
+    from ratonet.dashboard import geocoder
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    geocoder._cache['streamer'] = (1.0, 2.0, 0.0, 'Bairro antigo')
+    await manager.disconnect_field('streamer', ws)
+    assert geocoder.get_cached_location('streamer') is None

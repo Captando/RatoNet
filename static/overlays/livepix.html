@@ -122,7 +122,7 @@ let showing = false;
 async function fetchToken() {
   if (!streamerId || !pullKey) return;
   try {
-    const r = await fetch(`/api/overlay/data/${streamerId}?pull_key=${pullKey}`);
+    const r = await fetch(`/api/overlay/data/${encodeURIComponent(streamerId)}?pull_key=${encodeURIComponent(pullKey)}`);
     if (r.ok) {
       const data = await r.json();
       const newToken = data.livepix_token || '';
@@ -139,7 +139,7 @@ function connectLivePix() {
   if (livepixWs) { livepixWs.close(); livepixWs = null; }
   if (!livepixToken) return;
 
-  livepixWs = new WebSocket(`wss://ws.livepix.gg/events?token=${livepixToken}`);
+  livepixWs = new WebSocket(`wss://ws.livepix.gg/events?token=${encodeURIComponent(livepixToken)}`);
 
   livepixWs.onmessage = (e) => {
     try {

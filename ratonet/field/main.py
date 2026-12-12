@@ -23,6 +23,7 @@ from ratonet.common.logger import get_logger
 from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
 from ratonet.field.network_monitor import NetworkMonitor
+from ratonet.field.setup import is_insecure_ws
 from ratonet.field.telemetry import TelemetryAggregator
 
 log = get_logger("field.agent")
@@ -87,10 +88,12 @@ class FieldAgent:
             except websockets.ConnectionClosed as e:
                 code = e.rcvd.code if e.rcvd else None
                 if code in (4000, 4001, 4003, 1008):
-                    log.error("Sessão encerrada pelo servidor (%s)", code)
+                    # Reconectar não resolve (key inválida/rotacionada, não aprovado, removido).
+                    log.error("Sessão encerrada pelo servidor (%s): %s", code,
+                              e.rcvd.reason if e.rcvd else "")
                     self._running = False
                     break
-                await asyncio.sleep(3)
+                await asyncio.sleep(60 if code == 4029 else 3)
             except Exception as e:
                 log.error("Conexão perdida: %s — reconectando em 3s", e)
                 await asyncio.sleep(3)
@@ -110,7 +113,7 @@ class FieldAgent:
         use_srtla = settings.srtla.enabled and SRTLASender(
             settings.srtla.send_port, parts.hostname, 0,
             binary_path=settings.srtla.binary_path)._resolve_binary()
-        query = urlencode({"key": self.api_key, "source": "field",
+        query = urlencode({"source": "field",
                            "video": str(self.enable_video).lower(),
                            "transport": "srtla" if use_srtla else "srt"})
         url = urlunsplit((parts.scheme, parts.netloc,
@@ -123,6 +126,8 @@ class FieldAgent:
 
             tasks = []
             try:
+                # A key vai na primeira mensagem, não na URL (que aparece em logs de proxy).
+                await ws.send(json.dumps({"type": "auth", "key": self.api_key}))
                 ready = json.loads(await asyncio.wait_for(ws.recv(), 20))
                 if ready.get("type") != "session_ready":
                     raise RuntimeError("Servidor não negociou a sessão")
@@ -189,10 +194,11 @@ class FieldAgent:
             raise RuntimeError("Servidor não disponibilizou entrada de vídeo")
         host = urlsplit(self.server_url).hostname
         url_host = f"[{host}]" if ":" in host else host
-        output = f"srt://{url_host}:{config['port']}?mode=caller"
+        port = int(config["port"])
+        output = f"srt://{url_host}:{port}?mode=caller"
         if config["transport"] == "srtla":
             self._bonding = SRTLASender(
-                settings.srtla.send_port, host, config["port"],
+                settings.srtla.send_port, host, port,
                 settings.field.network_interfaces, settings.srtla.binary_path)
             if not await self._bonding.start():
                 raise RuntimeError("Não foi possível iniciar srtla_send")
@@ -219,7 +225,7 @@ def main() -> None:
         "--id", default=settings.field.streamer_id, help="ID do streamer (ou FIELD_STREAMER_ID)"
     )
     parser.add_argument(
-        "--key", default=settings.field.api_key, help="API key do streamer (ou FIELD_API_KEY)"
+        "--key", help="API key do streamer (prefira FIELD_API_KEY no .env)"
     )
     parser.add_argument(
         "--server", default=settings.field.server_ws_url,
@@ -233,9 +239,20 @@ def main() -> None:
         "--video", action="store_true",
         help="Habilitar pipeline de vídeo (FFmpeg + SRT)",
     )
+    parser.add_argument(
+        "--allow-insecure", action="store_true",
+        help="Aceitar ws:// (sem TLS) para servidor fora do loopback",
+    )
     args = parser.parse_args()
+    if args.key:
+        log.warning("--key fica visível para outros usuários em ps e /proc; "
+                    "prefira FIELD_API_KEY no .env")
+    args.key = args.key or settings.field.api_key
     if not args.id or not args.key:
         parser.error("Informe --id e --key ou FIELD_STREAMER_ID e FIELD_API_KEY no .env")
+    if is_insecure_ws(args.server) and not args.allow_insecure:
+        parser.error(f"{args.server} usa ws:// sem TLS: a API key e a senha SRT trafegariam "
+                     "em claro. Use wss:// ou, só em rede confiável, --allow-insecure")
 
     agent = FieldAgent(
         streamer_id=args.id,
