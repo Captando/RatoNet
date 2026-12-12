@@ -6,7 +6,8 @@ on:
 jobs:
   # Versões nas pontas do suportado (requires-python >=3.9); navegador e mídia ficam no job abaixo.
   unit:
-    runs-on: ubuntu-latest
+    # 24.04: o setup-python não tem 3.9 no 26.04 (ubuntu-latest), e o 3.9 é o do Raspberry Pi OS Bullseye.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
