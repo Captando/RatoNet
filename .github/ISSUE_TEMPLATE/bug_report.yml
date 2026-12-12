@@ -1,0 +1,100 @@
+name: Bug report
+description: Something in RatoNet does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Pode escrever em português.
+
+        **Security problem?** Do not file it here. Follow [SECURITY.md](https://github.com/Captando/RatoNet/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Where does the problem show up? Pick all that apply.
+      multiple: true
+      options:
+        - Server / public dashboard (API, WebSocket, map)
+        - Field agent (ratonet.field, setup wizard, encoder, bonding)
+        - PWA GPS tracker (/pwa/)
+        - OBS overlays
+        - Streamer panel (/panel/)
+        - Admin panel (/admin/)
+        - Docker / Caddy deploy
+        - Docs
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, or the output of `git rev-parse --short HEAD`.
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Fill in what applies to the component.
+      value: |
+        - Server: Docker Compose (https profile) / Docker Compose / python -m ratonet.server.main
+        - Server OS:
+        - Field device (e.g. Raspberry Pi 5, laptop):
+        - Field OS:
+        - Python (`python3 --version`):
+        - FFmpeg (first line of `ffmpeg -version`):
+        - SRTLA enabled (yes/no):
+        - Browser, phone or OBS version (for PWA, panels, overlays):
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw. Include error messages and WebSocket close codes (4001, 4003, 4008, 4029...).
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the server with ...
+        2. Run `python -m ratonet.field.main --video` with ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Server (`docker compose logs ratonet`), field agent (`journalctl -u ratonet-field`) or browser console.
+        Remove API keys, pull keys, ADMIN_TOKEN, stream keys, LivePix tokens and SRT passphrases. Remove coordinates you do not want public.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues.
+          required: true
+        - label: I removed secrets from the logs and screenshots above.
+          required: true

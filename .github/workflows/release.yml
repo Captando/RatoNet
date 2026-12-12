@@ -1,0 +1,26 @@
+# Cria a Release no GitHub quando uma tag v* chega por git push (SSH), sem gh login local.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publicar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes=".github/RELEASE_NOTES_${TAG}.md"
+          if [ -f "$notes" ]; then
+            gh release create "$TAG" --verify-tag --title "RatoNet $TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" --verify-tag --title "RatoNet $TAG" --generate-notes
+          fi

@@ -1,0 +1,62 @@
+name: Feature request
+description: Suggest a change or a new capability.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Pode escrever em português.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part would change? Pick all that apply.
+      multiple: true
+      options:
+        - Server / public dashboard (API, WebSocket, map)
+        - Field agent (ratonet.field, setup wizard, encoder, bonding)
+        - PWA GPS tracker (/pwa/)
+        - OBS overlays
+        - Streamer panel (/panel/)
+        - Admin panel (/admin/)
+        - Docker / Caddy deploy
+        - Docs
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way? Describe the field situation if it matters (network, hardware, platform).
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How it could work. Mention new settings, endpoints or UI if you have them in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today or other approaches.
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Hardware involved, links, mockups or screenshots.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to open a pull request for this.
