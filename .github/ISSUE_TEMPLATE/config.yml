@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/Captando/RatoNet/blob/main/SECURITY.md
-    about: Report privately by email to dev@captando.com.br, not in a public issue. See SECURITY.md.
+    url: https://github.com/Captando/RatoNet/security/advisories/new
+    about: Report privately on GitHub (or by email to dev@captando.com.br), not in a public issue. See SECURITY.md.

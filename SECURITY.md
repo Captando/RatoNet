@@ -9,8 +9,12 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately, by email to **dev@captando.com.br**. Do not
-open a public issue, discussion or pull request.
+Please report vulnerabilities privately. Do not open a public issue, discussion or pull
+request.
+
+- **Preferred:** [Report a vulnerability](https://github.com/Captando/RatoNet/security/advisories/new)
+  on GitHub (Security tab). Only the maintainers see the report.
+- **Or by email:** dev@captando.com.br.
 
 Please include:
 
