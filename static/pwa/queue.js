@@ -1,6 +1,6 @@
 'use strict';
 
-const GPS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const GPS_MAX_AGE_MS = 60 * 1000; // o servidor recusa pontos com mais de 60 s
 
 function isExpired(data) {
   return Date.now() - Date.parse(data.recorded_at) > GPS_MAX_AGE_MS;

@@ -191,8 +191,12 @@ async def test_agent_alone_is_not_public_until_video_or_pwa(manager):
     assert manager.public_view(streamer)['is_live'] is False
     pwa = AsyncMock()
     await manager.connect_field(pwa, 'streamer', profile(), source='gps')
-    assert manager.public_view(streamer)['is_live'] is True  # PWA aberta: compartilhamento explícito
+    view = manager.public_view(streamer)
+    assert view['is_live'] is False and view['gps'] is None  # PWA aberta sem ponto: a casa não aparece
     await manager.handle_field_message('streamer', gps_msg(-22.9, -43.2), pwa, source='gps')
+    assert manager.public_view(streamer)['is_live'] is True  # ponto da PWA: compartilhamento explícito
+    await manager.handle_field_message('streamer', gps_msg(-23.5, -46.6), ws)
+    assert streamer.gps.lat == -22.9  # PWA aberta e sem vídeo: o agente não toma a vez
     await manager.disconnect_field('streamer', pwa, source='gps')
     assert manager.public_view(streamer)['gps']['lat'] == -22.9  # último ponto ainda recente
     from datetime import timedelta

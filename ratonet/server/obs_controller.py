@@ -96,10 +96,7 @@ class OBSController:
         score: int,
     ) -> None:
         """Chamado pelo ConnectionManager quando a saúde do vídeo muda de estado."""
-        # OBS ausente no startup ou queda depois: tenta de novo a cada mudança de estado.
-        if not self._connected and not await self.connect():
-            return
-
+        # OBS fora do ar: os timers rodam em background e _switch reconecta, sem travar quem chamou.
         log.info(
             "[%s] OBS: estado %s → %s (score: %d)",
             streamer_id, old_state.value, new_state.value, score,

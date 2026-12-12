@@ -113,6 +113,9 @@ class SRTEncoder:
         if self.passphrase:
             params.update({"passphrase": self.passphrase, "pbkeylen": "16"})
 
+        if self.device.startswith("/dev/video"):
+            # Sem isso, a câmera cai e o FFmpeg segue só com o áudio: nunca sai, e o monitor não relança.
+            cmd.append("-shortest")
         cmd += [
             "-f", "mpegts",
             urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), "")),

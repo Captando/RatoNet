@@ -87,17 +87,17 @@ class FieldAgent:
                 await self._connect_and_run()
             except websockets.ConnectionClosed as e:
                 code = e.rcvd.code if e.rcvd else None
-                if code in (4001, 4003, 1008):
-                    # Reconectar não resolve (key inválida/rotacionada, não aprovado, removido).
+                if code in (4000, 4001, 4003, 1008):
+                    # Reconectar não resolve (outra conexão com esta key assumiu, key inválida/rotacionada,
+                    # não aprovado, removido). Dois agentes com a mesma key brigando derrubam a live a cada troca.
                     log.error("Sessão encerrada pelo servidor (%s): %s", code,
                               e.rcvd.reason if e.rcvd else "")
+                    if code == 4000:
+                        log.error("Outra conexão com esta API key assumiu a sessão. "
+                                  "Se não foi você, rotacione a key no painel")
                     self._running = False
                     break
-                if code == 4000:
-                    # Outra conexão com a mesma key assumiu a sessão; parar de vez entregaria a live a ela.
-                    log.error("Sessão substituída por outra conexão com esta API key; tentando de novo "
-                              "em 30 s. Se não foi você, rotacione a key no painel")
-                await asyncio.sleep({4000: 30, 4029: 60}.get(code, 3))
+                await asyncio.sleep(60 if code == 4029 else 3)
             except Exception as e:
                 log.error("Conexão perdida: %s — reconectando em 3s", e)
                 await asyncio.sleep(3)

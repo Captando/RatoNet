@@ -13,6 +13,7 @@ def mock_client(monkeypatch, handler):
     monkeypatch.setattr(geocoder, '_client', client)
     monkeypatch.setattr(geocoder, '_request_lock', None)
     monkeypatch.setattr(geocoder, '_last_request', 0)
+    monkeypatch.setattr(geocoder, '_blocked_until', 0)
     return client
 
 
@@ -63,4 +64,7 @@ async def test_sends_rounded_position_reuses_client_and_warns_on_block(monkeypat
     assert seen[0]['lat'] == '-23.551' and seen[0]['lon'] == '-46.633'
     assert geocoder._client is client  # um cliente só, reaproveitado
     assert '429' in caplog.text
+    geocoder._last_request = 0
+    assert await geocoder.reverse_geocode('round', -21.0, -44.0) == 'Test'  # bloqueado: cache, sem consulta
+    assert len(seen) == 2
     geocoder._cache.pop('round', None)

@@ -309,17 +309,26 @@ function addSocial() { addSocialInput(); }
 
 async function saveProfile() {
   const socials = [...document.querySelectorAll('#pf-socials input')].map(i => i.value).filter(Boolean);
-  const body = {
+  const form = {
     name: document.getElementById('pf-name').value,
     avatar_url: document.getElementById('pf-avatar').value,
     color: document.getElementById('pf-color').value,
     socials,
   };
+  // Só o que mudou: um avatar antigo fora da regra nova não pode travar a troca de cor.
+  const body = Object.fromEntries(Object.entries(form)
+    .filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(STREAMER[k] ?? (k === 'socials' ? [] : ''))));
+  if (!Object.keys(body).length) return showToast('Nada mudou');
   const r = await api('/api/me', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  if (r.ok) { showToast('Perfil salvo!'); const me = await (await api('/api/me')).json(); STREAMER = me; loadDashboard(); }
-  else showToast(r.status === 409 ? 'Nome já usado por outro streamer' : 'Erro ao salvar', true);
+  if (r.ok) { showToast('Perfil salvo!'); const me = await (await api('/api/me')).json(); STREAMER = me; loadDashboard(); return; }
+  let msg = r.status === 409 ? 'Nome já usado por outro streamer' : 'Erro ao salvar';
+  if (r.status === 422) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    if (Array.isArray(detail) && detail[0]) msg = `${detail[0].loc?.at(-1) ?? 'campo'}: ${detail[0].msg}`;
+  }
+  showToast(msg, true);
 }
 
 async function deleteAccount() {

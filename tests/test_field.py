@@ -123,8 +123,8 @@ async def test_agent_authenticates_in_first_message_and_stops_on_4001(monkeypatc
     assert not agent._running
 
 
-@pytest.mark.parametrize('code,delay', [(4008, 3), (4000, 30)])
-async def test_agent_reconnects_after_auth_timeout_or_replaced_session(monkeypatch, code, delay):
+@pytest.mark.parametrize('code,delay', [(4008, 3), (4029, 60)])
+async def test_agent_reconnects_after_auth_timeout_or_rate_limit(monkeypatch, code, delay):
     import websockets
     from websockets.frames import Close
     from ratonet.field import main as field_main
@@ -266,6 +266,8 @@ async def test_gps_sends_only_real_fixes():
 def test_encoder_inputs_carry_audio(device, audio, expected):
     cmd = SRTEncoder(device=device, audio_device=audio, srt_url='srt://vps.example:9000')._build_command()
     assert any(cmd[i:i + len(expected)] == expected for i in range(len(cmd)))
+    # Câmera v4l2 com áudio à parte: se a câmera cair, o FFmpeg precisa sair para o monitor relançar.
+    assert ('-shortest' in cmd) == device.startswith('/dev/video')
 
 
 async def test_encoder_backoff_resets_after_stable_run(monkeypatch):

@@ -149,8 +149,9 @@ async def test_obs_reconnects_after_failure():
     assert not obs.is_connected
     obs.connect = AsyncMock(return_value=False)
     await obs.on_state_change('s1', StreamState.HEALTHY, StreamState.DOWN, 0)
-    obs.connect.assert_awaited_once()
-    assert obs._fallback_timer is None
+    obs.connect.assert_not_awaited()  # quem chamou (manutenção, com lock) não espera o OBS
+    assert obs._fallback_timer is not None
+    obs._fallback_timer.cancel()
 
     # OBS reiniciou com a VPS no ar: a troca reconecta e repete em vez de perder o fallback.
     fresh = MagicMock()

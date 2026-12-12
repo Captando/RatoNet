@@ -120,6 +120,27 @@ def test_profile_and_destinations_do_not_inject_attributes(browser_page, web_ori
     assert seen and all(auth == 'Bearer fake-api-key' and 'fake-api-key' not in url for url, auth in seen)
 
 
+def test_panel_saves_only_changed_profile_fields(browser_page, web_origin):
+    page = browser_page
+    # Avatar http antigo, fora da regra nova (só https): trocar a cor não pode reenviá-lo.
+    profile = {'id': 'test-id', 'name': 'Rato', 'pull_key': 'pk', 'color': '#ff6600',
+               'avatar_url': 'http://cdn.legado/a.png', 'socials': ['@rato']}
+    puts = []
+    def api(route):
+        if route.request.method == 'PUT':
+            puts.append(json.loads(route.request.post_data))
+        route.fulfill(json=profile if urlsplit(route.request.url).path == '/api/me' else {})
+    page.route('**/api/**', api)
+    page.goto(web_origin + '/panel/')
+    page.locator('#login-key').fill('fake-api-key')
+    page.evaluate('doLogin()')
+    page.wait_for_function("document.getElementById('pf-name').value === 'Rato'")
+    page.locator('#pf-color').evaluate("el => el.value = '#00aa00'")
+    page.evaluate('saveProfile()')
+    page.wait_for_timeout(200)
+    assert puts == [{'color': '#00aa00'}]
+
+
 def test_offline_queue_survives_reload_and_failed_retry(browser_page, web_origin):
     page = browser_page
     creds = {'serverUrl': web_origin, 'streamerId': 'gps-test', 'apiKey': 'fake-key', 'name': 'GPS'}
@@ -154,13 +175,13 @@ def test_pwa_websocket_sends_key_as_first_message(browser_page, web_origin):
     assert page.evaluate('tracking') is False
 
 
-def test_queue_drops_points_older_than_a_day(browser_page, web_origin):
+def test_queue_drops_points_the_server_would_refuse(browser_page, web_origin):
     page = browser_page
     page.goto(web_origin + '/pwa/')
     page.add_script_tag(url=web_origin + '/pwa/queue.js')
     assert page.evaluate('''async () => {
       const q = new GPSQueue('expiry');
-      const day = 24 * 60 * 60 * 1000, realNow = Date.now;
+      const day = 60 * 1000, realNow = Date.now;  // mesma janela do servidor
       await q.add({recorded_at: new Date(realNow() - day - 1000).toISOString()});
       await q.add({recorded_at: new Date(realNow()).toISOString()});
       const fresh = (await q.list()).length;

@@ -796,12 +796,13 @@
         let ws = null;
         let wsReconnectTimer = null;
 
-        // Um render por frame, por mais mensagens que cheguem.
+        // Junta as mensagens num render a cada 100 ms. setTimeout, não requestAnimationFrame:
+        // em aba escondida o rAF para e o rastro perderia os pontos.
         let renderPending = false;
         function scheduleRender() {
             if (renderPending) return;
             renderPending = true;
-            requestAnimationFrame(() => { renderPending = false; renderStreamers(streamers); });
+            setTimeout(() => { renderPending = false; renderStreamers(streamers); }, 100);
         }
 
         function connectWebSocket() {

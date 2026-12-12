@@ -446,7 +446,7 @@ python -m ratonet.field.main --video
 
 O agente lê ID, API key e servidor do `.env`. Evite `--key`: a linha de comando aparece em `ps` para qualquer usuário. Ele recusa `ws://` fora de localhost (salvo com `--allow-insecure`) e para de reconectar quando o servidor recusa a key (close 4001, por exemplo após rotação) ou o cadastro não está aprovado (4003). Nesses casos ele sai com código 0; por isso a unit abaixo usa `Restart=on-failure`, que reinicia só em falha e não fica martelando o servidor com a key velha.
 
-Se outra conexão com a mesma API key assumir a sessão (close 4000, "Sessão substituída"), o agente registra um erro, espera 30 s e tenta de novo. Se não foi você (um encoder reserva, por exemplo), rotacione a key no painel: alguém tem a sua.
+Se outra conexão com a mesma API key assumir a sessão (close 4000, "Sessão substituída"), o agente registra um erro e para, para não ficar disputando a live com a outra conexão. Se não foi você (nem um encoder reserva), rotacione a key no painel: alguém tem a sua.
 
 Áudio com `--video`: câmera V4L2 (`/dev/videoN`) só entrega imagem. Indique o dispositivo ALSA da placa de captura ou do microfone em `FIELD_AUDIO_DEVICE` (por exemplo `hw:1,0`; liste com `arecord -l`). Vazio, o encoder manda silêncio, para os destinos RTMP receberem uma faixa de áudio. No macOS, use `FIELD_VIDEO_DEVICE=avfoundation:0:0` (índices de vídeo e áudio de `ffmpeg -f avfoundation -list_devices true -i ""`). Erros do FFmpeg aparecem no log como WARNING.
 

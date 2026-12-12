@@ -89,7 +89,8 @@ def step_server_config() -> Dict[str, str]:
             print("  [!] A URL não pode ter espaços ou quebras de linha.")
             continue
 
-        # Normaliza URL
+        # Normaliza URL (a URL colada do navegador vem com http/https)
+        server_url = re.sub(r"^http(s?)://", r"ws\1://", server_url)
         if not server_url.startswith(("ws://", "wss://")):
             server_url = "wss://" + server_url
         if not server_url.endswith("/ws/field"):

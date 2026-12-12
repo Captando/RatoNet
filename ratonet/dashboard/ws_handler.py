@@ -101,13 +101,16 @@ class ConnectionManager:
         """Ao vivo para o público: vídeo chegando ou PWA compartilhando a posição.
 
         O agente sozinho não conta: ele sobe no boot e mostraria onde o equipamento está fora da live.
-        A PWA via REST não tem sessão: conta só enquanto o último ponto dela é recente.
+        Sem vídeo, só um ponto vindo da PWA é público; via REST ela não tem sessão, então conta
+        só enquanto o último ponto é recente.
         """
+        if streamer.health.state in (HealthState.HEALTHY, HealthState.DEGRADED):
+            return True
+        if self._gps_sources.get(streamer.id) != "gps":
+            return False
         last_gps = self._gps_times.get(streamer.id)
-        pwa_recent = (self._gps_sources.get(streamer.id) == "gps" and last_gps is not None
-                      and (datetime.now(timezone.utc) - last_gps).total_seconds() < PWA_LIVE_S)
-        return (streamer.health.state in (HealthState.HEALTHY, HealthState.DEGRADED)
-                or streamer.id in self.gps_agents or pwa_recent)
+        return streamer.id in self.gps_agents or (
+            last_gps is not None and (datetime.now(timezone.utc) - last_gps).total_seconds() < PWA_LIVE_S)
 
     def public_view(self, streamer: Streamer) -> dict:
         """Streamer como sai para o público: sem posição se ele a escondeu ou não está ao vivo."""
@@ -301,12 +304,17 @@ class ConnectionManager:
         age = (now - recorded_at).total_seconds()
         if age > 60 or age < -30 or recorded_at <= self._gps_times.get(streamer_id, datetime.min.replace(tzinfo=timezone.utc)):
             return False
-        last_gps = self._gps_times.get(streamer_id)
-        if source == "field" and self._gps_sources.get(streamer_id) == "gps" and last_gps and (now - last_gps).total_seconds() < 15:
-            return False
         streamer = self.streamers.get(streamer_id)
         if not streamer:
             return False
+        if source == "field":
+            # Sem vídeo, a PWA aberta manda na posição: o ponto do agente (talvez em casa) não pode vazar.
+            no_video = streamer.health.state not in (HealthState.HEALTHY, HealthState.DEGRADED)
+            last_gps = self._gps_times.get(streamer_id)
+            pwa_fresh = (self._gps_sources.get(streamer_id) == "gps" and last_gps
+                         and (now - last_gps).total_seconds() < 15)
+            if (no_video and streamer_id in self.gps_agents) or pwa_fresh:
+                return False
         self._gps_times[streamer_id] = recorded_at
         self._gps_sources[streamer_id] = source
         streamer.gps = gps

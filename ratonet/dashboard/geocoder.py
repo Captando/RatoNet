@@ -19,6 +19,7 @@ _cache: Dict[str, Tuple[float, float, float, str]] = {}
 _request_lock: Optional[asyncio.Lock] = None
 _client: Optional[httpx.AsyncClient] = None
 _last_request = 0.0
+_blocked_until = 0.0  # depois de 403/429: insistir é o que a política do Nominatim pune
 
 # Re-query se moveu mais de 150m ou mais de 5 minutos
 _DISTANCE_THRESHOLD_M = 150.0
@@ -59,10 +60,12 @@ async def reverse_geocode(streamer_id: str, lat: float, lng: float) -> Optional[
     if lat == 0.0 and lng == 0.0:
         return None
 
+    global _last_request, _request_lock, _client, _blocked_until
     if not _should_update(streamer_id, lat, lng):
         return _cache[streamer_id][3]
+    if time.monotonic() < _blocked_until:
+        return get_cached_location(streamer_id)
 
-    global _last_request, _request_lock, _client
     if _request_lock is None:
         _request_lock = asyncio.Lock()
     try:
@@ -81,7 +84,8 @@ async def reverse_geocode(streamer_id: str, lat: float, lng: float) -> Optional[
                         "zoom": 14, "addressdetails": 1},
             )
             if response.status_code in (403, 429):
-                log.warning("Nominatim respondeu %d: geocoding bloqueado ou limitado para esta VPS; "
+                _blocked_until = time.monotonic() + 600
+                log.warning("Nominatim respondeu %d: geocoding pausado por 10 min; "
                             "identifique a instalação em DASHBOARD_GEOCODER_USER_AGENT",
                             response.status_code)
             response.raise_for_status()

@@ -30,7 +30,7 @@ def _origin(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-def _verify_admin_token(request: Request, authorization: str = Header(default="")):
+async def _verify_admin_token(request: Request, authorization: str = Header(default="")):
     """Verifica token de admin no header Authorization."""
     if not admin_token_configured():
         raise HTTPException(
