@@ -281,14 +281,17 @@ function connectWS() {
     ws.onclose = (event) => {
       ws = null;
       if (!tracking) return;
-      if ([4000, 4001, 4003, 1008].includes(event.code)) {
+      if ([4001, 4003, 1008].includes(event.code)) {
         stopTracking();
         $statusText.textContent = event.reason || 'Sessão encerrada';
         return;
       }
       $statusDot.className = 'status-dot connecting';
-      $statusText.textContent = 'Reconectando...';
-      if (tracking) reconnectTimer = setTimeout(connectWS, 3000);
+      // 4000: outra conexão com a mesma key assumiu; parar de vez entregaria o rastreio a ela.
+      $statusText.textContent = event.code === 4000
+        ? 'Sessão assumida por outra conexão; tentando de novo em 30 s. Se não foi você, rotacione a key'
+        : 'Reconectando...';
+      reconnectTimer = setTimeout(connectWS, event.code === 4000 ? 30000 : 3000);
     };
     ws.onerror = () => ws.close();
   } catch (e) {

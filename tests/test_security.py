@@ -3,6 +3,7 @@
 import io
 import logging
 import logging.config
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -31,7 +32,7 @@ def client(tmp_path, monkeypatch):
 
 
 def register(client, email='s@example.com'):
-    response = client.post('/api/register', json={'name': 'Sec', 'email': email})
+    response = client.post('/api/register', json={'name': f'Sec {email}', 'email': email})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -46,6 +47,16 @@ def connect_field(client, s, source='field'):
     session.send_json({'type': 'auth', 'key': s['api_key']})
     assert session.receive_json()['type'] == 'session_ready'
     return ws, session
+
+
+@contextmanager
+def field_session(client, s, source='field'):
+    """Como connect_field, mas fecha o socket se o teste falhar (senão o TestClient trava)."""
+    ws, session = connect_field(client, s, source)
+    try:
+        yield session
+    finally:
+        ws.__exit__(None, None, None)
 
 
 def close_code(session):
@@ -178,6 +189,117 @@ def test_hidden_location_is_removed_from_public_outputs(client):
     assert overlay['gps']['lat'] == -22.9
 
 
+def test_agent_without_video_does_not_publish_position(client):
+    """Agente que sobe no boot (sem vídeo) não marca ao vivo nem mostra posição no mapa público."""
+    s = register(client)
+    with client.websocket_connect('/ws/dashboard') as dashboard, field_session(client, s) as field:
+        dashboard.receive_json()
+        dashboard.receive_json()
+        field.send_json({'type': 'gps', 'streamer_id': s['id'],
+                         'data': {'lat': -23.5, 'lng': -46.6, 'fix': '3d'}})
+        update = dashboard.receive_json()['data']['streamer']
+        assert update['is_live'] is False and update['gps'] is None and update['location_name'] is None
+        listed = client.get('/api/streamers').json()[0]
+        assert listed['is_live'] is False and listed.get('gps') is None
+        assert client.get(f"/api/streamers/{s['id']}").json()['is_live'] is False
+        # O próprio painel e o overlay continuam vendo tudo
+        me = client.get('/api/me', headers=bearer(s['api_key'])).json()
+        assert me['is_live'] is True and me['gps']['lat'] == -23.5
+        overlay = client.get(f"/api/overlay/data/{s['id']}", params={'pull_key': s['pull_key']}).json()
+        assert overlay['gps']['lat'] == -23.5
+
+
+def test_auto_approved_account_gets_telemetry_but_no_video(client, monkeypatch):
+    monkeypatch.setattr(manager.streamer_relay, 'start_for_streamer', AsyncMock())
+    s = register(client)
+    with client.websocket_connect(f"/ws/field/{s['id']}?video=true") as field:
+        field.send_json({'type': 'auth', 'key': s['api_key']})
+        assert field.receive_json()['data']['video'] is None
+    manager.streamer_relay.start_for_streamer.assert_not_awaited()
+    assert manager.port_allocator.get_port(s['id']) is None
+    assert client.post(f"/api/admin/streamers/{s['id']}/approve",
+                       headers=bearer(ADMIN_TOKEN)).json()['message'] == 'Streamer aprovado'
+    with client.websocket_connect(f"/ws/field/{s['id']}?video=true") as field:
+        field.send_json({'type': 'auth', 'key': s['api_key']})
+        assert field.receive_json()['data']['video']['port']
+    manager.streamer_relay.start_for_streamer.assert_awaited_once()
+
+
+def test_streamer_keys_are_isolated(client):
+    a, b = register(client, 'a@example.com'), register(client, 'b@example.com')
+    with field_session(client, b):
+        with client.websocket_connect(f"/ws/field/{b['id']}") as ws:  # key de A no path de B
+            ws.send_json({'type': 'auth', 'key': a['api_key']})
+            assert close_code(ws) == 4001
+        assert a['id'] not in manager.field_agents
+        assert client.post('/api/location', params={'streamer_id': b['id']}, headers=bearer(a['api_key']),
+                           json={'lat': 1, 'lng': 2}).status_code == 401
+        assert client.get(f"/api/overlay/data/{b['id']}",
+                          params={'pull_key': a['pull_key']}).status_code == 401
+        # /api/me e a rotação com a key de A só alcançam A
+        assert client.get('/api/me', headers=bearer(a['api_key'])).json()['id'] == a['id']
+        client.put('/api/me', headers=bearer(a['api_key']), json={'color': '#000000'})
+        client.post('/api/me/rotate-key', headers=bearer(a['api_key']))
+        me_b = client.get('/api/me', headers=bearer(b['api_key'])).json()
+        assert me_b['color'] == '#ff6600' and me_b['is_live'] is True
+        assert b['id'] in manager.field_agents  # a sessão de B não caiu
+
+
+def test_names_are_unique_ignoring_case(client):
+    a = register(client, 'a@example.com')
+    taken = client.post('/api/register', json={'name': a['name'].upper(), 'email': 'c@example.com'})
+    assert taken.status_code == 409
+    b = register(client, 'b@example.com')
+    assert client.put('/api/me', headers=bearer(b['api_key']),
+                      json={'name': a['name'].lower()}).status_code == 409
+    assert client.put('/api/me', headers=bearer(b['api_key']), json={'name': b['name']}).status_code == 200
+    # Duplicata de antes da checagem: o painel reenvia o mesmo nome e a edição não pode travar.
+    import sqlite3
+    with sqlite3.connect(settings.database.path) as con:
+        con.execute('UPDATE streamers SET name = ? WHERE id = ?', (a['name'].lower(), b['id']))
+    assert client.put('/api/me', headers=bearer(b['api_key']),
+                      json={'name': a['name'].lower(), 'color': '#000000'}).status_code == 200
+
+
+def test_profile_and_crown_changes_reach_live_session(client):
+    s = register(client)
+    with client.websocket_connect('/ws/dashboard') as dashboard, field_session(client, s):
+        dashboard.receive_json()
+        dashboard.receive_json()
+        client.put('/api/me', headers=bearer(s['api_key']), json={'name': 'Novo Nome', 'color': '#00ff00'})
+        update = dashboard.receive_json()['data']['streamer']
+        assert update['name'] == 'Novo Nome' and update['color'] == '#00ff00'
+        client.post(f"/api/admin/streamers/{s['id']}/crown", headers=bearer(ADMIN_TOKEN))
+        assert dashboard.receive_json()['data']['streamer']['is_crown'] is True
+
+
+def test_delete_own_account_clears_everything(client):
+    from ratonet.dashboard import geocoder, routes
+    s = register(client)
+    with field_session(client, s) as field:
+        client.put('/api/me/livepix', headers=bearer(s['api_key']), json={'token': 'lp'})
+        geocoder._cache[s['id']] = (1.0, 2.0, 0.0, 'Bairro')
+        assert client.delete('/api/me', headers=bearer(s['api_key'])).json()['message'] == 'Conta excluída'
+        assert close_code(field) == 4001  # o agente para em vez de reconectar
+    assert client.get('/api/me', headers=bearer(s['api_key'])).status_code == 401
+    assert client.get(f"/api/overlay/data/{s['id']}", params={'pull_key': s['pull_key']}).status_code == 401
+    sid = s['id']
+    assert sid not in manager.streamers and sid not in manager.field_agents and sid not in manager._locks
+    assert sid not in routes._config_locks and geocoder.get_cached_location(sid) is None
+
+
+def test_admin_actions_are_audited_without_control_chars(client, caplog):
+    response = client.post('/api/register', json={'name': 'Mau\nINFO admin | Admin aprovou x',
+                                                  'email': 'evil@example.com'})
+    sid = response.json()['id']
+    with caplog.at_level(logging.INFO, logger='ratonet'):
+        for method, path in (('post', '/approve'), ('post', '/crown'), ('delete', '')):
+            getattr(client, method)(f"/api/admin/streamers/{sid}{path}", headers=bearer(ADMIN_TOKEN))
+    audit = [r.getMessage() for r in caplog.records if r.name == 'ratonet.admin']
+    assert [m.split()[1] for m in audit] == ['aprovou', 'ativou', 'removeu']
+    assert all(sid in m and 'testclient' in m and '\n' not in m for m in audit)
+
+
 async def test_concurrent_config_writes_are_not_lost(tmp_path, monkeypatch):
     import asyncio
     from ratonet.dashboard import routes
@@ -204,7 +326,7 @@ def test_admin_list_has_only_allowlisted_fields(client):
     client.put('/api/me/livepix', headers=bearer(s['api_key']), json={'token': 'lp_secret'})
     rows = client.get('/api/admin/streamers', headers=bearer(ADMIN_TOKEN)).json()
     assert set(rows[0]) == {'id', 'name', 'email', 'avatar_url', 'color', 'is_crown',
-                            'approved', 'created_at', 'is_live'}
+                            'approved', 'approved_by_admin', 'created_at', 'is_live'}
 
 
 def test_short_admin_token_is_not_configured(client, monkeypatch):

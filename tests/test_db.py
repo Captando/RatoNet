@@ -124,6 +124,7 @@ async def test_approve_streamer(db_path):
     await approve_streamer(result["id"], db_path=db_path)
     streamer = await get_streamer_by_id(result["id"], db_path=db_path)
     assert streamer["approved"] is True
+    assert streamer["approved_by_admin"] is True  # aprovação manual libera o vídeo
 
 
 @pytest.mark.asyncio
@@ -149,6 +150,40 @@ async def test_db_file_is_private(db_path):
 async def test_email_lookup_ignores_case(db_path):
     await create_streamer(name="Old", email="Legacy@Test.com", db_path=db_path)
     assert await get_streamer_by_email("legacy@test.com", db_path=db_path) is not None
+
+
+@pytest.mark.asyncio
+async def test_old_database_gets_missing_columns(tmp_path):
+    """Banco da primeira versão: colunas novas entram no fim e a leitura é por nome."""
+    import aiosqlite
+    path = str(tmp_path / "old.db")
+    async with aiosqlite.connect(path) as conn:
+        await conn.execute("""CREATE TABLE streamers (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+            email TEXT UNIQUE, avatar_url TEXT DEFAULT '', color TEXT DEFAULT '#ff6600',
+            is_crown INTEGER DEFAULT 0, socials TEXT DEFAULT '[]', api_key TEXT UNIQUE NOT NULL,
+            config TEXT DEFAULT '{}', approved INTEGER DEFAULT 0, created_at TEXT NOT NULL)""")
+        await conn.execute("INSERT INTO streamers (id, name, email, api_key, config, approved, created_at) "
+                           "VALUES ('old', 'Antigo', 'old@test.com', 'rn_old', '{\"a\": 1}', 1, 'ontem')")
+        await conn.commit()
+    await init_db(path)
+    await init_db(path)  # idempotente
+    old = await get_streamer_by_api_key("rn_old", db_path=path)
+    assert old["config"] == {"a": 1} and old["created_at"] == "ontem"
+    assert old["approved"] is True and old["approved_by_admin"] is True  # já transmitia: mantém o vídeo
+    assert old["pull_key"].startswith("pk_")
+    new = await create_streamer(name="Novo", email="novo@test.com", auto_approve=True, db_path=path)
+    assert (await get_streamer_by_id(new["id"], db_path=path))["approved_by_admin"] is False
+    async with aiosqlite.connect(path) as conn:
+        assert (await (await conn.execute("PRAGMA journal_mode")).fetchone())[0] == "wal"
+
+
+@pytest.mark.asyncio
+async def test_name_taken_ignores_case_and_self(db_path):
+    from ratonet.dashboard.db import name_taken
+    s = await create_streamer(name="Conceição", email="c@test.com", db_path=db_path)
+    assert await name_taken(" CONCEIÇÃO ", db_path=db_path)
+    assert not await name_taken("conceição", exclude_id=s["id"], db_path=db_path)
+    assert not await name_taken("Outro", db_path=db_path)
 
 
 @pytest.mark.asyncio

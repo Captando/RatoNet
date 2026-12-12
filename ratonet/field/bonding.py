@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -57,10 +58,15 @@ class SRTLASender:
         )
 
     async def _monitor(self) -> None:
+        failures = 0
         while True:
+            started = time.monotonic()
             code = await self._process.wait()
-            log.warning("SRTLA sender terminou (%d); reiniciando", code)
-            await asyncio.sleep(3)
+            # Quedas seguidas dobram a espera (3 s a 60 s); quem ficou de pé 30 s recomeça do início.
+            failures = 0 if time.monotonic() - started > 30 else failures + 1
+            delay = min(3 * 2 ** failures, 60)
+            log.warning("SRTLA sender terminou (%d); reiniciando em %d s", code, delay)
+            await asyncio.sleep(delay)
             await self._launch()
 
     def get_primary_srt_url(self) -> str:

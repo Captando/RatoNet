@@ -95,7 +95,7 @@ class OBSController:
         new_state: StreamState,
         score: int,
     ) -> None:
-        """Callback chamado pelo HealthMonitor quando o estado muda."""
+        """Chamado pelo ConnectionManager quando a saúde do vídeo muda de estado."""
         # OBS ausente no startup ou queda depois: tenta de novo a cada mudança de estado.
         if not self._connected and not await self.connect():
             return
@@ -137,11 +137,10 @@ class OBSController:
             )
             await asyncio.sleep(self.fallback_delay)
 
-            if self._connected and self._client:
-                if not await asyncio.to_thread(self._switch_scene, self.scene_brb):
-                    return
-                self._in_fallback = True
-                log.warning("[%s] FALLBACK ATIVADO → cena '%s'", streamer_id, self.scene_brb)
+            if not await self._switch(self.scene_brb):
+                return
+            self._in_fallback = True
+            log.warning("[%s] FALLBACK ATIVADO → cena '%s'", streamer_id, self.scene_brb)
 
         except asyncio.CancelledError:
             log.info("[%s] Fallback cancelado (stream recuperou a tempo)", streamer_id)
@@ -156,16 +155,21 @@ class OBSController:
             )
             await asyncio.sleep(self.recovery_delay)
 
-            if self._connected and self._client:
-                if not await asyncio.to_thread(self._switch_scene, self.scene_live):
-                    return
-                self._in_fallback = False
-                log.info("[%s] RECOVERY → cena '%s'", streamer_id, self.scene_live)
+            if not await self._switch(self.scene_live):
+                return
+            self._in_fallback = False
+            log.info("[%s] RECOVERY → cena '%s'", streamer_id, self.scene_live)
 
         except asyncio.CancelledError:
             log.info("[%s] Recovery cancelado (stream degradou novamente)", streamer_id)
         finally:
             self._recovery_timer = None
+
+    async def _switch(self, scene_name: str) -> bool:
+        """Troca a cena; se o OBS reiniciou desde a conexão (cliente morto), reconecta e tenta uma vez."""
+        if await asyncio.to_thread(self._switch_scene, scene_name):
+            return True
+        return await self.connect() and await asyncio.to_thread(self._switch_scene, scene_name)
 
     def _switch_scene(self, scene_name: str) -> bool:
         """Troca cena no OBS."""

@@ -627,7 +627,8 @@
         const MAX_TRAIL_POINTS = 500;
 
         const sidebarList = document.getElementById('streamer-list');
-        const defaultAvatar = "https://ui-avatars.com/api/?background=random&color=fff&name=";
+        // Sem avatar, ícone local: o nome e o IP do visitante não vão para serviço de terceiros.
+        const defaultAvatar = "/static/pwa/icon-192.svg";
 
         function removeFromMap(id) {
             if (markers[id]) map.removeLayer(markers[id]);
@@ -699,7 +700,7 @@
                 const speed = streamer.gps?.speed_kmh || 0;
                 const safeName = RatoNetUI.escapeHTML(streamer.name);
                 const safeColor = RatoNetUI.color(streamer.color);
-                const safeAvatar = RatoNetUI.escapeHTML(RatoNetUI.safeURL(streamer.avatar_url) || defaultAvatar + encodeURIComponent(streamer.name));
+                const safeAvatar = RatoNetUI.escapeHTML(RatoNetUI.safeURL(streamer.avatar_url) || defaultAvatar);
                 const speedText = speed > 0 ? `${Math.round(speed)} km/h` : '0 km/h';
                 const socials = (streamer.socials || []).filter(s => Object.hasOwn(socialIconMap, s)).map(s => socialIconMap[s]);
                 const healthScore = streamer.health ? Number(streamer.health.score) : null;

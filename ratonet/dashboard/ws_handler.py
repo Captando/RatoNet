@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from ratonet.common.logger import get_logger
 from ratonet.common.protocol import MessageType, ProtocolMessage
 from ratonet.config import settings
-from ratonet.dashboard import ratelimit
+from ratonet.dashboard import geocoder, ratelimit
 from ratonet.dashboard.geocoder import clear_cached_location, reverse_geocode
 from ratonet.dashboard.models import (
     DashboardUpdate, GPSPosition, HardwareMetrics, HealthStatus,
@@ -31,6 +31,7 @@ MAX_DASHBOARD_PER_IP = 20  # sem isso, uma máquina só ocupa o teto global e ti
 MAX_NETWORK_LINKS = 16
 BROADCAST_INTERVAL_S = 0.2
 CLOSE_TIMEOUT_S = 1.0
+PWA_LIVE_S = 60  # sem ponto da PWA há mais que isso, o agente sozinho não mantém a posição pública
 
 
 async def close_quietly(ws: WebSocket, code: int, reason: str) -> None:
@@ -59,6 +60,7 @@ class ConnectionManager:
         self._geocoding: Dict[str, asyncio.Task] = {}
         self._gps_times: Dict[str, datetime] = {}
         self._gps_sources: Dict[str, str] = {}
+        self._clock_warned: set = set()
         self._maintenance_task = None
         self._obs = None
 
@@ -89,15 +91,29 @@ class ConnectionManager:
         self.port_allocator.allocations.clear()
         self._gps_times.clear()
         self._gps_sources.clear()
+        self._clock_warned.clear()
         self._geocoding.clear()
         self._pending_broadcasts.clear()
         self._last_broadcast.clear()
+        await geocoder.close()
 
-    @staticmethod
-    def public_view(streamer: Streamer) -> dict:
-        """Streamer como sai para o público: sem posição se ele a escondeu."""
+    def publicly_live(self, streamer: Streamer) -> bool:
+        """Ao vivo para o público: vídeo chegando ou PWA compartilhando a posição.
+
+        O agente sozinho não conta: ele sobe no boot e mostraria onde o equipamento está fora da live.
+        A PWA via REST não tem sessão: conta só enquanto o último ponto dela é recente.
+        """
+        last_gps = self._gps_times.get(streamer.id)
+        pwa_recent = (self._gps_sources.get(streamer.id) == "gps" and last_gps is not None
+                      and (datetime.now(timezone.utc) - last_gps).total_seconds() < PWA_LIVE_S)
+        return (streamer.health.state in (HealthState.HEALTHY, HealthState.DEGRADED)
+                or streamer.id in self.gps_agents or pwa_recent)
+
+    def public_view(self, streamer: Streamer) -> dict:
+        """Streamer como sai para o público: sem posição se ele a escondeu ou não está ao vivo."""
         data = streamer.model_dump(mode="json")
-        if not streamer.location_public:
+        data["is_live"] = self.publicly_live(streamer)
+        if not (streamer.location_public and data["is_live"]):
             data["gps"] = data["location_name"] = None
         return data
 
@@ -159,6 +175,7 @@ class ConnectionManager:
             if source == "field":
                 await self._stop_video(streamer_id)
                 streamer.health = HealthStatus()
+                self._clock_warned.discard(streamer_id)  # o aviso de relógio é por sessão
             config = None
             try:
                 if source == "field" and video:
@@ -196,8 +213,10 @@ class ConnectionManager:
         self.port_allocator.release(streamer_id)
 
     async def disconnect_field(self, streamer_id: str, ws: WebSocket, source: str = "field") -> None:
+        sessions = self.gps_agents if source == "gps" else self.field_agents
+        if sessions.get(streamer_id) is not ws:
+            return  # já substituída ou removida (ex.: conta excluída): não recria o lock
         async with self._locks[streamer_id]:
-            sessions = self.gps_agents if source == "gps" else self.field_agents
             if sessions.get(streamer_id) is not ws:
                 return  # A late disconnect must not remove the replacement session.
             sessions.pop(streamer_id, None)
@@ -221,15 +240,21 @@ class ConnectionManager:
                     await close_quietly(ws, code, reason)
             await self._stop_video(streamer_id)
             await self._remove_live(streamer_id)
+        lock = self._locks.get(streamer_id)
+        # locked() já é False com alguém na fila; quem espera precisa continuar no mesmo lock.
+        if lock and not lock.locked() and not getattr(lock, "_waiters", None):
+            self._locks.pop(streamer_id, None)
 
     async def _remove_live(self, streamer_id: str) -> None:
         self.streamers.pop(streamer_id, None)
         self._gps_times.pop(streamer_id, None)
         self._gps_sources.pop(streamer_id, None)
         self._last_broadcast.pop(streamer_id, None)
-        task = self._geocoding.pop(streamer_id, None)
-        if task:
-            task.cancel()
+        self._clock_warned.discard(streamer_id)
+        for tasks in (self._geocoding, self._pending_broadcasts):
+            task = tasks.pop(streamer_id, None)
+            if task:
+                task.cancel()
         clear_cached_location(streamer_id)
         await self.broadcast_to_dashboards(DashboardUpdate(
             type="streamer_offline", data={"streamer_id": streamer_id}))
@@ -257,15 +282,19 @@ class ConnectionManager:
         self._last_broadcast[streamer_id] = time.monotonic()
         await self.broadcast_streamer(streamer_id)
 
-    async def set_location_public(self, streamer_id: str, public: bool) -> None:
-        """Aplica na hora a mudança feita pelo streamer durante a live."""
+    async def update_profile(self, streamer_id: str, **fields) -> None:
+        """Aplica na hora mudanças de perfil (nome, avatar, cor, crown, privacidade) durante a live."""
         streamer = self.streamers.get(streamer_id)
-        if streamer and streamer.location_public != public:
-            streamer.location_public = public
+        if streamer and fields:
+            for key, value in fields.items():
+                setattr(streamer, key, value)
             await self.broadcast_streamer(streamer_id)
 
     async def update_gps(self, streamer_id: str, gps: GPSPosition,
                          recorded_at: datetime, source: str = "gps") -> bool:
+        # (0,0) é GPS sem fix; o agente sem fix não pode tirar a vez da PWA.
+        if (gps.lat == 0 and gps.lng == 0) or (source == "field" and gps.fix == "none"):
+            return False
         now = datetime.now(timezone.utc)
         if recorded_at.tzinfo is None:
             recorded_at = recorded_at.replace(tzinfo=timezone.utc)
@@ -303,7 +332,10 @@ class ConnectionManager:
                 recorded_at = msg.data.get("recorded_at")
                 if recorded_at:
                     recorded_at = datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
-                if not await self.update_gps(streamer_id, GPSPosition(**msg.data), recorded_at or msg.timestamp, source):
+                recorded_at = recorded_at or msg.timestamp
+                if source == "field":
+                    recorded_at = self._field_clock(streamer_id, recorded_at)
+                if not await self.update_gps(streamer_id, GPSPosition(**msg.data), recorded_at, source):
                     return
             elif source == "field" and msg.type == MessageType.HARDWARE:
                 streamer.hardware = HardwareMetrics(**msg.data)
@@ -320,6 +352,23 @@ class ConnectionManager:
         streamer.updated_at = datetime.now(timezone.utc)
         self.schedule_broadcast(streamer_id)
 
+    def _field_clock(self, streamer_id: str, recorded_at: datetime) -> datetime:
+        """Hora do ponto do agente; relógio fora da janela aceita (Pi sem RTC antes do NTP) usa a do servidor.
+
+        O agente manda ao vivo, sem fila: a hora do servidor é tão boa quanto a dele.
+        """
+        now = datetime.now(timezone.utc)
+        if recorded_at.tzinfo is None:
+            recorded_at = recorded_at.replace(tzinfo=timezone.utc)
+        skew = (recorded_at - now).total_seconds()
+        if -60 <= skew <= 30:  # mesma janela de update_gps
+            return recorded_at
+        if streamer_id not in self._clock_warned:
+            self._clock_warned.add(streamer_id)
+            log.warning("Relógio do field agent de %s está %.0f s fora; usando a hora do servidor",
+                        streamer_id, skew)
+        return now
+
     async def _update_location(self, streamer_id: str, gps: GPSPosition) -> None:
         location = await reverse_geocode(streamer_id, gps.lat, gps.lng)
         streamer = self.streamers.get(streamer_id)
@@ -330,15 +379,19 @@ class ConnectionManager:
         while True:
             await asyncio.sleep(settings.health.check_interval_s)
             for sid, streamer in list(self.streamers.items()):
-                relay = self.streamer_relay.relays.get(sid)
-                if relay:
-                    previous = streamer.health.state
-                    streamer.health = relay.health()
-                    await self._notify_obs(sid, previous)
-                    await self.broadcast_streamer(sid)
-                elif sid not in self.field_agents and sid not in self.gps_agents:
-                    if (datetime.now(timezone.utc) - streamer.updated_at).total_seconds() > 30:
-                        await self._remove_live(sid)
+                try:
+                    relay = self.streamer_relay.relays.get(sid)
+                    if relay:
+                        previous = streamer.health.state
+                        streamer.health = relay.health()
+                        await self._notify_obs(sid, previous)
+                        await self.broadcast_streamer(sid)
+                    elif sid not in self.field_agents and sid not in self.gps_agents:
+                        if (datetime.now(timezone.utc) - streamer.updated_at).total_seconds() > 30:
+                            await self._remove_live(sid)
+                except Exception:
+                    # Sem isto, uma falha (OBS, relay) mataria a saúde e a expiração de todos.
+                    log.exception("Falha na manutenção de %s; segue no próximo ciclo", sid)
 
     async def _notify_obs(self, sid: str, previous: HealthState) -> None:
         streamer = self.streamers.get(sid)

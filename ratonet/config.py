@@ -22,16 +22,13 @@ class SRTConfig(EnvSettings):
     latency_ms: int = Field(default=500, description="Latência SRT em milissegundos")
     max_links: int = Field(default=4, ge=2, description="Tamanho do bloco de portas por streamer")
     max_streamers: int = Field(default=25, ge=1, le=1000)
-    passphrase: str = Field(default="", description="Passphrase SRT (vazio = sem criptografia)")
 
 
 class RTMPConfig(EnvSettings):
-    """Destinos RTMP para relay."""
+    """Destinos RTMP para relay (os destinos em si ficam no painel de cada streamer)."""
 
     model_config = {"env_prefix": "RTMP_"}
 
-    primary_url: str = Field(default="", description="URL RTMP primária (ex: rtmp://live.twitch.tv/app/KEY)")
-    secondary_url: str = Field(default="", description="URL RTMP secundária (ex: YouTube)")
     allow_private_hosts: bool = Field(default=False, description="Aceita destinos RTMP em loopback/rede privada (só para testes)")
 
 
@@ -66,6 +63,7 @@ class FieldConfig(EnvSettings):
     starlink_addr: str = Field(default="192.168.100.1:9200", description="Endereço gRPC do Starlink dish")
     network_interfaces: Annotated[List[str], NoDecode] = Field(default_factory=list, description="Interfaces de rede para bonding")
     video_device: str = Field(default="/dev/video0", description="Dispositivo de captura de vídeo")
+    audio_device: str = Field(default="", description="Dispositivo ALSA de áudio para /dev/videoN (ex.: hw:1,0); vazio = silêncio")
     video_bitrate: str = Field(default="4000k", description="Bitrate do vídeo")
     video_resolution: str = Field(default="1920x1080", description="Resolução do vídeo")
     video_codec: str = Field(default="libx264", description="Codec de vídeo")
@@ -81,13 +79,10 @@ class FieldConfig(EnvSettings):
 
 
 class HealthConfig(EnvSettings):
-    """Thresholds do monitor de saúde."""
+    """Intervalo da checagem de saúde (os limites vêm do vídeo recebido, em RTMPRelay.health)."""
 
     model_config = {"env_prefix": "HEALTH_"}
 
-    threshold_degraded: int = Field(default=70, description="Score abaixo = DEGRADED")
-    threshold_critical: int = Field(default=40, description="Score abaixo = CRITICAL")
-    threshold_down: int = Field(default=10, description="Score abaixo = DOWN")
     check_interval_s: float = Field(default=2.0, description="Intervalo de checagem (segundos)")
 
 
@@ -115,7 +110,6 @@ class SRTLAConfig(EnvSettings):
 
     enabled: bool = Field(default=False, description="Preferir srtla_send/rec ao SRT direto")
     send_port: int = Field(default=5000, description="Porta local FFmpeg → srtla_send")
-    rec_port: int = Field(default=5001, description="Porta srtla_rec na VPS")
     binary_path: str = Field(default="", description="Caminho do binário srtla (vazio = busca no PATH)")
 
 
@@ -128,6 +122,9 @@ class DashboardConfig(EnvSettings):
     port: int = Field(default=8000, description="Porta do servidor")
     static_dir: str = Field(default=".", description="Diretório dos arquivos estáticos")
     cors_origins: str = ""
+    geocoder_user_agent: str = Field(
+        default="RatoNet/1.0 (https://github.com/Captando/RatoNet)",
+        description="User-Agent enviado ao Nominatim; a política exige identificar a instalação (ex.: com um contato)")
 
 
 class Settings(BaseSettings):

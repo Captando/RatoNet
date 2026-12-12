@@ -7,8 +7,9 @@ e reinicia automaticamente em caso de crash.
 from __future__ import annotations
 
 import asyncio
-import shutil
 import re
+import shutil
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import TYPE_CHECKING, List, Optional
 
@@ -34,8 +35,10 @@ class SRTEncoder:
         bonding: Optional[SRTLASender] = None,
         latency_ms: int = 500,
         passphrase: str = "",
+        audio_device: str = "",
     ) -> None:
         self.device = device
+        self.audio_device = audio_device
         self.bitrate = bitrate
         self.resolution = resolution
         self.codec = codec
@@ -48,6 +51,7 @@ class SRTEncoder:
         self._process: Optional[asyncio.subprocess.Process] = None
         self._running = False
         self._restart_count = 0
+        self._launched_at = 0.0
         self._monitor_task = None
         self._stderr_task = None
 
@@ -65,10 +69,15 @@ class SRTEncoder:
             # V4L2 (Linux — webcam, HDMI capture)
             cmd += ["-f", "v4l2", "-video_size", self.resolution, "-framerate", str(self.fps)]
             cmd += ["-i", self.device]
-        elif self.device.startswith("avfoundation"):
-            # macOS
+            # V4L2 só traz vídeo; webcam e placa de captura expõem o áudio como dispositivo ALSA.
+            # Sem ele, silêncio: os destinos RTMP esperam uma faixa de áudio.
+            cmd += (["-f", "alsa", "-i", self.audio_device] if self.audio_device
+                    else ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
+        elif self.device.startswith("avfoundation:"):
+            # macOS: "avfoundation:VÍDEO:ÁUDIO" (ex.: avfoundation:0:0), índices de
+            # ffmpeg -f avfoundation -list_devices true -i ""
             cmd += ["-f", "avfoundation", "-framerate", str(self.fps)]
-            cmd += ["-i", self.device]
+            cmd += ["-i", self.device.split(":", 1)[1]]
         elif self.device == "testsrc":
             # Fonte de teste (para desenvolvimento)
             cmd += [
@@ -160,6 +169,7 @@ class SRTEncoder:
     async def _launch(self) -> None:
         """Lança processo FFmpeg."""
         cmd = self._build_command()
+        self._launched_at = time.monotonic()
         log.info("Iniciando encoder FFmpeg")
 
         self._process = await asyncio.create_subprocess_exec(
@@ -181,7 +191,7 @@ class SRTEncoder:
             if self.passphrase:
                 text = text.replace(self.passphrase, "***")
             if text:
-                log.debug("[FFmpeg] %s", text)
+                log.warning("[FFmpeg] %s", text)
 
     async def _health_monitor(self) -> None:
         """Monitora processo FFmpeg e reinicia se necessário."""
@@ -197,6 +207,9 @@ class SRTEncoder:
                 if not self._running:
                     break
 
+                # Só quedas seguidas aumentam a espera; um encoder que ficou de pé recomeça do zero.
+                if time.monotonic() - self._launched_at > 30:
+                    self._restart_count = 0
                 self._restart_count += 1
                 log.warning(
                     "FFmpeg morreu (code %d), reiniciando (tentativa %d)...",

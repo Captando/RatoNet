@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import time
 from typing import Dict, Optional
 
 from ratonet.common.logger import get_logger
@@ -65,10 +66,15 @@ class SRTLAReceiver:
         )
 
     async def _monitor(self) -> None:
+        failures = 0
         while True:
+            started = time.monotonic()
             code = await self._process.wait()
-            log.warning("SRTLA :%d terminou (%d); reiniciando", self.listen_port, code)
-            await asyncio.sleep(3)
+            # Quedas seguidas dobram a espera (3 s a 60 s); quem ficou de pé 30 s recomeça do início.
+            failures = 0 if time.monotonic() - started > 30 else failures + 1
+            delay = min(3 * 2 ** failures, 60)
+            log.warning("SRTLA :%d terminou (%d); reiniciando em %d s", self.listen_port, code, delay)
+            await asyncio.sleep(delay)
             await self._launch()
 
     async def stop(self) -> None:

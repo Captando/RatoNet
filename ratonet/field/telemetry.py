@@ -27,13 +27,13 @@ class GPSCollector:
         self.host = host
         self.port = port
         self._client = None
-        self._last_data: Dict[str, Any] = {}
 
     async def start(self) -> None:
         """Conecta ao gpsd."""
         try:
             from gpsdclient import GPSDClient
-            self._client = GPSDClient(host=self.host, port=self.port)
+            # Timeout por leitura: gpsd sem receptor aceita a conexão e nunca manda TPV.
+            self._client = GPSDClient(host=self.host, port=self.port, timeout=1.5)
             log.info("GPS conectado em %s:%d", self.host, self.port)
         except ImportError:
             log.warning("gpsdclient não instalado — GPS desabilitado")
@@ -42,41 +42,34 @@ class GPSCollector:
             log.warning("Falha ao conectar GPS: %s", e)
             self._client = None
 
-    async def collect(self) -> Dict[str, Any]:
-        """Retorna dados GPS atuais."""
+    async def collect(self) -> Optional[Dict[str, Any]]:
+        """Retorna o fix GPS atual, ou None sem fix (não reenvia posição antiga como nova)."""
         if self._client is None:
-            return self._last_data or {
-                "lat": 0.0, "lng": 0.0, "speed_kmh": 0.0,
-                "altitude_m": 0.0, "heading": 0.0, "satellites": 0, "fix": "none",
-            }
+            return None
 
         try:
             # gpsdclient é síncrono, roda em thread
-            result = await asyncio.get_event_loop().run_in_executor(
-                None, self._poll_gps
-            )
-            if result:
-                self._last_data = result
-            return self._last_data
+            return await asyncio.get_event_loop().run_in_executor(None, self._poll_gps)
         except Exception as e:
             log.warning("Erro ao coletar GPS: %s", e)
-            return self._last_data
+            return None
 
     def _poll_gps(self) -> Optional[Dict[str, Any]]:
         """Poll síncrono do gpsd (roda em thread)."""
         try:
             for result in self._client.dict_stream(convert_datetime=False):
                 if result.get("class") == "TPV":
+                    # mode 0/1 = sem fix: sem lat/lon, o servidor receberia (0,0)
+                    if (result.get("mode") or 0) < 2 or "lat" not in result or "lon" not in result:
+                        return None
                     return {
-                        "lat": result.get("lat", 0.0),
-                        "lng": result.get("lon", 0.0),
+                        "lat": result["lat"],
+                        "lng": result["lon"],
                         "speed_kmh": (result.get("speed", 0.0) or 0.0) * 3.6,
                         "altitude_m": result.get("alt", 0.0) or 0.0,
                         "heading": result.get("track", 0.0) or 0.0,
                         "satellites": result.get("nSat", 0) or 0,
-                        "fix": {0: "none", 1: "none", 2: "2d", 3: "3d"}.get(
-                            result.get("mode", 0), "none"
-                        ),
+                        "fix": "3d" if result["mode"] >= 3 else "2d",
                     }
         except Exception:
             return None
@@ -144,20 +137,26 @@ class StarlinkCollector:
         """Tenta conectar ao Starlink dish."""
         try:
             import grpc
-            channel = grpc.insecure_channel(self.addr)
-            # Testa conectividade
-            try:
-                grpc.channel_ready_future(channel).result(timeout=3)
-                self._available = True
-                log.info("Starlink dish detectado em %s", self.addr)
-            except grpc.FutureTimeoutError:
-                log.info("Starlink dish não encontrado em %s — desabilitado", self.addr)
-                self._available = False
-            finally:
-                channel.close()
         except ImportError:
             log.info("grpc não instalado — Starlink desabilitado")
+            return
+        try:
+            # Protos gerados à parte (starlink-grpc-tools); sem eles cada poll falharia calado.
+            from spacex.api.device import device_pb2  # noqa: F401
+        except ImportError:
+            log.warning("Protos do Starlink (spacex.api.device) ausentes — Starlink desabilitado")
+            return
+        channel = grpc.insecure_channel(self.addr)
+        # Testa conectividade
+        try:
+            grpc.channel_ready_future(channel).result(timeout=3)
+            self._available = True
+            log.info("Starlink dish detectado em %s", self.addr)
+        except grpc.FutureTimeoutError:
+            log.info("Starlink dish não encontrado em %s — desabilitado", self.addr)
             self._available = False
+        finally:
+            channel.close()
 
     async def collect(self) -> Dict[str, Any]:
         """Retorna métricas Starlink atuais."""
@@ -187,14 +186,12 @@ class StarlinkCollector:
         """Poll síncrono do Starlink dish (roda em thread)."""
         try:
             import grpc
-
-            channel = grpc.insecure_channel(self.addr)
-            # Import dinâmico dos protos do Starlink (spacex.api.device)
             from spacex.api.device import device_pb2, device_pb2_grpc
 
-            stub = device_pb2_grpc.DeviceStub(channel)
-            request = device_pb2.Request(get_status={})
-            response = stub.Handle(request, timeout=5)
+            with grpc.insecure_channel(self.addr) as channel:
+                stub = device_pb2_grpc.DeviceStub(channel)
+                request = device_pb2.Request(get_status={})
+                response = stub.Handle(request, timeout=5)
 
             status = response.dish_get_status
             return {
@@ -238,8 +235,9 @@ class TelemetryAggregator:
             self.starlink.collect(),
         )
 
-        messages = [
-            ProtocolMessage.create(MessageType.GPS, self.streamer_id, gps_data),
+        # Sem fix, nada de GPS: o servidor mantém a última posição real (ou a da PWA).
+        messages = [ProtocolMessage.create(MessageType.GPS, self.streamer_id, gps_data)] if gps_data else []
+        messages += [
             ProtocolMessage.create(MessageType.HARDWARE, self.streamer_id, hw_data),
             ProtocolMessage.create(MessageType.STARLINK, self.streamer_id, sl_data),
         ]

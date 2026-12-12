@@ -25,9 +25,7 @@ class MessageType(str, Enum):
     HARDWARE = "hardware"
     NETWORK = "network"
     STARLINK = "starlink"
-    HEALTH = "health"
-    STREAM_STATUS = "stream_status"
-    COMMAND = "command"
+    HEALTH = "health"  # agentes antigos ainda mandam; o servidor ignora (saúde vem do vídeo)
 
 
 class ProtocolMessage(BaseModel):

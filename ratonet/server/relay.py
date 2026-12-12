@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import time
 from typing import Any, Dict, List, Optional
@@ -87,37 +88,45 @@ class RTMPRelay:
         frames = 0
         async for line in process.stdout:
             key, _, value = line.decode(errors="replace").strip().partition("=")
-            if key == "frame":
-                current = int(value)
-                if current > frames:
-                    self.last_frame_at = time.monotonic()
-                    frames = current
-            elif key == "bitrate" and value.endswith("kbits/s"):
-                self.bitrate_kbps = float(value.removesuffix("kbits/s"))
+            try:
+                if key == "frame":
+                    current = int(value)
+                    if current > frames:
+                        self.last_frame_at = time.monotonic()
+                        frames = current
+                elif key == "bitrate" and value.endswith("kbits/s"):
+                    self.bitrate_kbps = float(value.removesuffix("kbits/s"))
+            except ValueError:
+                continue  # valor fora do formato (ex.: N/A): ignora a linha
 
     async def _supervise(self) -> None:
-        try:
-            while self._running:
-                process = self._process
+        while self._running:
+            process = self._process
+            try:
                 await self._read_progress(process)
-                code = await process.wait()
-                if self._error_task:
-                    await self._error_task
-                if not self._running:
-                    break
-                # Só falhas seguidas aumentam o backoff; um FFmpeg que ficou de pé recomeça do zero.
-                if time.monotonic() - self._launched_at > 60:
-                    self._restart_count = 0
-                self._restart_count += 1
-                log.warning("[%s] FFmpeg terminou (%s); reconectando", self.name, code)
-                await asyncio.sleep(min(2 ** min(self._restart_count, 4), 15))
-                if self._running:
+            except Exception:
+                # Sem leitor do stdout o FFmpeg trava no pipe: encerra e relança em vez de deixá-lo órfão.
+                log.exception("[%s] Falha ao ler o progresso do FFmpeg", self.name)
+                if process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
+            code = await process.wait()
+            if self._error_task:
+                await asyncio.gather(self._error_task, return_exceptions=True)
+            if not self._running:
+                break
+            # Só falhas seguidas aumentam o backoff: quem recebeu frames ou ficou de pé recomeça do zero.
+            if self.last_frame_at > self._launched_at or time.monotonic() - self._launched_at > 60:
+                self._restart_count = 0
+            self._restart_count += 1
+            log.warning("[%s] FFmpeg terminou (%s); reconectando", self.name, code)
+            await asyncio.sleep(min(2 ** (self._restart_count - 1), 15))
+            if self._running:
+                try:
                     await self._launch()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("[%s] Falha no supervisor de vídeo", self.name)
-            self._running = False
+                except Exception:
+                    # O processo antigo já saiu: a próxima volta só espera o backoff e tenta de novo.
+                    log.exception("[%s] Falha ao relançar o FFmpeg", self.name)
 
     async def stop(self) -> None:
         self._running = False

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from ratonet.dashboard.geocoder import get_cached_location
 from ratonet.dashboard.models import (
-    MAX_STREAM_DESTINATIONS, DashboardUpdate, GPSPosition, ProfileUpdate, RegisterRequest,
+    MAX_STREAM_DESTINATIONS, GPSPosition, ProfileUpdate, RegisterRequest,
     RegisterResponse, StreamDestination, StreamerPublic,
 )
 from ratonet.dashboard.ws_handler import manager
@@ -51,6 +51,21 @@ def _location_public(streamer: dict) -> bool:
     return streamer.get("config", {}).get("public_location", True)
 
 
+async def _check_name_free(name: str, streamer_id: str = "") -> None:
+    # Dois marcadores com o mesmo nome no mapa público permitiriam se passar por outro streamer.
+    # shortcut: compara só casefold (homógrafos, "Rato." e espaços internos passam) e nome/avatar
+    # mudam sem nova moderação; zerar a aprovação na troca se aparecer abuso
+    if await db.name_taken(name, exclude_id=streamer_id, db_path=settings.database.path):
+        raise HTTPException(status_code=409, detail="Nome já usado por outro streamer")
+
+
+async def delete_account(streamer_id: str, code: int, reason: str) -> None:
+    """Apaga o streamer do banco e todo o estado dele em memória (sessões, vídeo, posição)."""
+    await db.delete_streamer(streamer_id, db_path=settings.database.path)
+    await manager.remove_streamer(streamer_id, code=code, reason=reason)
+    _config_locks.pop(streamer_id, None)
+
+
 # --- Registro ---
 
 @router.post("/register", response_model=RegisterResponse)
@@ -64,6 +79,7 @@ async def register_streamer(req: RegisterRequest, request: Request):
     existing = await db.get_streamer_by_email(req.email, db_path=settings.database.path)
     if existing:
         raise HTTPException(status_code=409, detail="Email já cadastrado")
+    await _check_name_free(req.name)
 
     try:
         result = await db.create_streamer(
@@ -80,7 +96,8 @@ async def register_streamer(req: RegisterRequest, request: Request):
 
     msg = "Cadastro realizado! Aguardando aprovação do admin."
     if settings.database.auto_approve:
-        msg = "Cadastro aprovado automaticamente. Configure seu field agent."
+        msg = ("Cadastro aprovado automaticamente: telemetria e mapa já funcionam. "
+               "O vídeo é liberado depois que o admin confirmar a conta.")
 
     return RegisterResponse(
         id=result["id"],
@@ -142,13 +159,27 @@ async def update_my_profile(update: ProfileUpdate, streamer: CurrentStreamer):
     if not updates:
         raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
     updated = list(updates.keys())
+    # O painel sempre manda o nome: só checa se mudou, senão duplicatas antigas travam qualquer edição.
+    if "name" in updates and updates["name"].strip().casefold() != streamer["name"].strip().casefold():
+        await _check_name_free(updates["name"], streamer["id"])
     public_location = updates.pop("public_location", None)
     if public_location is not None:
         await _update_config(streamer["id"], public_location=public_location)
-        await manager.set_location_public(streamer["id"], public_location)
     if updates:
         await db.update_streamer(streamer["id"], db_path=settings.database.path, **updates)
+    if public_location is not None:
+        updates["location_public"] = public_location
+    await manager.update_profile(streamer["id"], **updates)  # chega na hora à live em curso
     return {"message": "Perfil atualizado", "updated": updated}
+
+
+@router.delete("/me")
+async def delete_my_account(streamer: CurrentStreamer, request: Request):
+    """Exclui a própria conta (LGPD, art. 18, VI): dados, keys, destinos e sessões ao vivo."""
+    await delete_account(streamer["id"], code=4001, reason="Conta excluída pelo titular")
+    log.info("Conta excluída pelo titular: %s (%s) de %s", streamer["name"], streamer["id"],
+             request.client.host if request.client else "?")
+    return {"message": "Conta excluída"}
 
 
 @router.post("/me/rotate-key")
@@ -272,7 +303,7 @@ async def get_streamers():
             "location_public": _location_public(s),
         }
         live = manager.streamers.get(s["id"])
-        if live:
+        if live and manager.publicly_live(live):
             entry["is_live"] = True
             entry["gps"] = live.gps.model_dump()
             entry["hardware"] = live.hardware.model_dump()
@@ -301,7 +332,7 @@ async def get_streamer(streamer_id: str):
     result = StreamerPublic.model_validate(s).model_dump(mode="json")
     result["location_public"] = _location_public(s)
     live = manager.streamers.get(streamer_id)
-    if live:
+    if live and manager.publicly_live(live):
         result["is_live"] = True
         result["gps"] = live.gps.model_dump()
     else:

@@ -195,7 +195,7 @@ function filterStreamers(filter) {
 
 function renderStreamers() {
   let list = allStreamers;
-  if (currentFilter === 'pending') list = list.filter(s => !s.approved);
+  if (currentFilter === 'pending') list = list.filter(s => !s.approved_by_admin);
   else if (currentFilter === 'approved') list = list.filter(s => s.approved);
   else if (currentFilter === 'online') list = list.filter(s => s.is_live);
 
@@ -204,18 +204,21 @@ function renderStreamers() {
 
   container.innerHTML = list.map(s => {
     // Avatar de cadastro pendente não é carregado: a URL é de quem se cadastrou e viraria pixel de rastreamento.
-    const avatar = s.approved
-      ? `<img src="${esc(safeURL(s.avatar_url) || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=ff6600&color=fff&size=32`)}" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full" style="border: 2px solid ${safeColor(s.color)}">`
+    // Sem avatar, a inicial é desenhada aqui: o nome não vai para serviço de terceiros.
+    const avatar = s.approved && safeURL(s.avatar_url)
+      ? `<img src="${esc(safeURL(s.avatar_url))}" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full" style="border: 2px solid ${safeColor(s.color)}">`
       : `<span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold bg-dark" style="border: 2px solid ${safeColor(s.color)}">${esc([...(s.name || '?')][0].toUpperCase())}</span>`;
-    const statusBadge = s.approved
-      ? '<span class="text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">Aprovado</span>'
-      : '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Pendente</span>';
+    const statusBadge = !s.approved
+      ? '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Pendente</span>'
+      : s.approved_by_admin
+        ? '<span class="text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">Aprovado</span>'
+        : '<span class="text-xs px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400">Auto-aprovado (sem vídeo)</span>';
     const liveBadge = s.is_live
       ? '<span class="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 ml-1">AO VIVO</span>' : '';
     const crownIcon = s.is_crown ? '<i class="fas fa-crown text-yellow-400 ml-1"></i>' : '';
 
     let actions = '';
-    if (!s.approved) actions += `<button data-action="approve" data-id="${esc(s.id)}" class="text-green-400 hover:text-green-300 text-xs px-2 py-1 rounded border border-green-400/30 hover:bg-green-400/10"><i class="fas fa-check mr-1"></i>Aprovar</button>`;
+    if (!s.approved_by_admin) actions += `<button data-action="approve" data-id="${esc(s.id)}" class="text-green-400 hover:text-green-300 text-xs px-2 py-1 rounded border border-green-400/30 hover:bg-green-400/10"><i class="fas fa-check mr-1"></i>${s.approved ? 'Liberar vídeo' : 'Aprovar'}</button>`;
     actions += `<button data-action="crown" data-id="${esc(s.id)}" class="text-yellow-400 hover:text-yellow-300 text-xs px-2 py-1 rounded border border-yellow-400/30 hover:bg-yellow-400/10"><i class="fas fa-crown"></i></button>`;
     actions += `<button data-action="remove" data-id="${esc(s.id)}" class="text-red-400 hover:text-red-300 text-xs px-2 py-1 rounded border border-red-400/30 hover:bg-red-400/10"><i class="fas fa-trash"></i></button>`;
 

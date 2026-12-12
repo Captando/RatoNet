@@ -3,7 +3,24 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
+
+# C0, DEL, C1 e separadores de linha Unicode: um nome com \n forjaria linhas inteiras no log.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+class _StripControl(logging.Filter):
+    """Troca caracteres de controle da mensagem (nomes vêm de cadastro anônimo) por '?'."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if _CONTROL.search(message):
+            record.msg, record.args = _CONTROL.sub("?", message), ()
+        return True
+
+
+_strip_control = _StripControl()
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -18,6 +35,7 @@ def get_logger(name: str) -> logging.Logger:
                 datefmt="%H:%M:%S",
             )
         )
+        logger.addFilter(_strip_control)  # no logger: vale para todo handler, inclusive os do root
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
 

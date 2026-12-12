@@ -8,21 +8,21 @@ import time
 from typing import Dict, Optional, Tuple
 
 from ratonet.common.logger import get_logger
+from ratonet.config import settings
 import httpx
 
 log = get_logger("geocoder")
 
 # Cache: streamer_id → (lat, lng, timestamp, location_name)
 _cache: Dict[str, Tuple[float, float, float, str]] = {}
-_request_lock = asyncio.Lock()
+# Criados na primeira chamada, já dentro do loop: no Python 3.9 o Lock se prende ao loop do import.
+_request_lock: Optional[asyncio.Lock] = None
+_client: Optional[httpx.AsyncClient] = None
 _last_request = 0.0
 
 # Re-query se moveu mais de 150m ou mais de 5 minutos
 _DISTANCE_THRESHOLD_M = 150.0
 _TIME_THRESHOLD_S = 300.0
-
-# Nominatim user-agent (obrigatório)
-_USER_AGENT = "RatoNet/1.0 (https://github.com/Captando/RatoNet)"
 
 
 def _haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -62,21 +62,30 @@ async def reverse_geocode(streamer_id: str, lat: float, lng: float) -> Optional[
     if not _should_update(streamer_id, lat, lng):
         return _cache[streamer_id][3]
 
-    global _last_request
+    global _last_request, _request_lock, _client
+    if _request_lock is None:
+        _request_lock = asyncio.Lock()
     try:
         async with _request_lock:
             if not _should_update(streamer_id, lat, lng):
                 return _cache[streamer_id][3]
             await asyncio.sleep(max(0, 1.1 - (time.monotonic() - _last_request)))
             _last_request = time.monotonic()
-            async with httpx.AsyncClient(timeout=5) as client:
-                response = await client.get(
-                    "https://nominatim.openstreetmap.org/reverse",
-                    params={"lat": lat, "lon": lng, "format": "json", "zoom": 14, "addressdetails": 1},
-                    headers={"User-Agent": _USER_AGENT},
-                )
-                response.raise_for_status()
-                data = response.json()
+            if _client is None:
+                _client = httpx.AsyncClient(
+                    timeout=5, headers={"User-Agent": settings.dashboard.geocoder_user_agent})
+            # 3 casas (~110 m) bastam para o zoom 14 (bairro): o terceiro não recebe a posição exata.
+            response = await _client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": round(lat, 3), "lon": round(lng, 3), "format": "json",
+                        "zoom": 14, "addressdetails": 1},
+            )
+            if response.status_code in (403, 429):
+                log.warning("Nominatim respondeu %d: geocoding bloqueado ou limitado para esta VPS; "
+                            "identifique a instalação em DASHBOARD_GEOCODER_USER_AGENT",
+                            response.status_code)
+            response.raise_for_status()
+            data = response.json()
 
         address = data.get("address", {})
         parts = []
@@ -116,3 +125,11 @@ def get_cached_location(streamer_id: str) -> Optional[str]:
 def clear_cached_location(streamer_id: str) -> None:
     """Esquece o local da sessão encerrada (não reaparece na próxima live)."""
     _cache.pop(streamer_id, None)
+
+
+async def close() -> None:
+    """Fecha o cliente HTTP no desligamento; o próximo uso recria cliente e lock no loop atual."""
+    global _client, _request_lock
+    if _client is not None:
+        await _client.aclose()
+    _client = _request_lock = None

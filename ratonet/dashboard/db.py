@@ -6,8 +6,9 @@ import json
 import os
 import secrets
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 import aiosqlite
 
@@ -17,10 +18,26 @@ log = get_logger("db")
 
 DB_PATH = "ratonet.db"
 
+# Colunas que surgiram depois da primeira versão: init_db as cria em bancos antigos.
+_ADDED_COLUMNS = {
+    "pull_key": "TEXT",
+    "approved_by_admin": "INTEGER DEFAULT 0",  # só aprovação manual libera vídeo
+}
+
+
+@asynccontextmanager
+async def _connect(db_path: str) -> AsyncIterator[aiosqlite.Connection]:
+    """Linhas lidas por nome de coluna; timeout vira o busy_timeout (5 s) do SQLite."""
+    async with aiosqlite.connect(db_path, timeout=5) as db:
+        db.row_factory = aiosqlite.Row
+        yield db
+
 
 async def init_db(db_path: str = DB_PATH) -> None:
-    """Cria tabelas se não existirem."""
-    async with aiosqlite.connect(db_path) as db:
+    """Cria tabelas se não existirem e completa colunas de bancos antigos."""
+    async with _connect(db_path) as db:
+        # WAL fica gravado no arquivo: leituras não esperam escrita, em todas as conexões.
+        await db.execute("PRAGMA journal_mode=WAL")
         await db.executescript("""
             CREATE TABLE IF NOT EXISTS streamers (
                 id          TEXT PRIMARY KEY,
@@ -34,17 +51,19 @@ async def init_db(db_path: str = DB_PATH) -> None:
                 pull_key    TEXT UNIQUE,
                 config      TEXT DEFAULT '{}',
                 approved    INTEGER DEFAULT 0,
-                created_at  TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS expeditions (
-                id          TEXT PRIMARY KEY,
-                name        TEXT NOT NULL,
-                description TEXT DEFAULT '',
-                active      INTEGER DEFAULT 1,
-                created_at  TEXT NOT NULL
+                created_at  TEXT NOT NULL,
+                approved_by_admin INTEGER DEFAULT 0
             );
         """)
+        cursor = await db.execute("PRAGMA table_info(streamers)")
+        existing = {row["name"] for row in await cursor.fetchall()}
+        for column, ddl in _ADDED_COLUMNS.items():
+            if column not in existing:
+                await db.execute(f"ALTER TABLE streamers ADD COLUMN {column} {ddl}")
+        if "approved_by_admin" not in existing:
+            # Banco anterior a esta coluna: não dá para saber quem foi aprovado automaticamente,
+            # e tirar o vídeo de quem já transmite quebraria a atualização.
+            await db.execute("UPDATE streamers SET approved_by_admin = approved")
 
         # Migration: gera pull_key para streamers existentes que não têm
         await db.execute("""
@@ -53,11 +72,13 @@ async def init_db(db_path: str = DB_PATH) -> None:
         """)
         await db.commit()
     # O arquivo guarda api_keys, pull_keys e stream keys em claro: só o dono do processo lê.
+    # O -wal e o -shm herdam o modo do banco, mas podem já existir de antes.
     if db_path != ":memory:":
-        try:
-            os.chmod(db_path, 0o600)
-        except OSError:
-            pass
+        for path in (db_path, db_path + "-wal", db_path + "-shm"):
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
     log.info("Banco de dados inicializado: %s", db_path)
 
 
@@ -71,9 +92,9 @@ def _generate_pull_key() -> str:
     return f"pk_{secrets.token_urlsafe(24)}"
 
 
-def _row_to_dict(row: aiosqlite.Row, columns: List[str]) -> Dict[str, Any]:
-    """Converte row do SQLite para dict."""
-    d = dict(zip(columns, row))
+def _row_to_dict(row: aiosqlite.Row) -> Dict[str, Any]:
+    """Converte row do SQLite para dict (por nome: ordem das colunas não importa)."""
+    d = dict(row)
     # Converte campos JSON
     if "socials" in d and isinstance(d["socials"], str):
         try:
@@ -86,17 +107,10 @@ def _row_to_dict(row: aiosqlite.Row, columns: List[str]) -> Dict[str, Any]:
         except (json.JSONDecodeError, TypeError):
             d["config"] = {}
     # Converte booleans
-    if "is_crown" in d:
-        d["is_crown"] = bool(d["is_crown"])
-    if "approved" in d:
-        d["approved"] = bool(d["approved"])
+    for key in ("is_crown", "approved", "approved_by_admin"):
+        if key in d:
+            d[key] = bool(d[key])
     return d
-
-
-STREAMER_COLUMNS = [
-    "id", "name", "email", "avatar_url", "color",
-    "is_crown", "socials", "api_key", "pull_key", "config", "approved", "created_at",
-]
 
 
 # --- Streamers CRUD ---
@@ -116,7 +130,7 @@ async def create_streamer(
     pull_key = _generate_pull_key()
     now = datetime.now(timezone.utc).isoformat()
 
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         await db.execute(
             """INSERT INTO streamers (id, name, email, avatar_url, color, socials, api_key, pull_key, approved, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -139,6 +153,7 @@ async def create_streamer(
         "api_key": api_key,
         "pull_key": pull_key,
         "approved": auto_approve,
+        "approved_by_admin": False,
         "created_at": now,
     }
 
@@ -147,13 +162,13 @@ async def get_streamer_by_id(
     streamer_id: str, db_path: str = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Busca streamer por ID."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(
             "SELECT * FROM streamers WHERE id = ?", (streamer_id,)
         )
         row = await cursor.fetchone()
         if row:
-            return _row_to_dict(row, STREAMER_COLUMNS)
+            return _row_to_dict(row)
     return None
 
 
@@ -161,13 +176,13 @@ async def get_streamer_by_api_key(
     api_key: str, db_path: str = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Busca streamer por API key."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(
             "SELECT * FROM streamers WHERE api_key = ?", (api_key,)
         )
         row = await cursor.fetchone()
         if row:
-            return _row_to_dict(row, STREAMER_COLUMNS)
+            return _row_to_dict(row)
     return None
 
 
@@ -175,13 +190,13 @@ async def get_streamer_by_pull_key(
     pull_key: str, db_path: str = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Busca streamer por pull key (read-only, para overlays)."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(
             "SELECT * FROM streamers WHERE pull_key = ?", (pull_key,)
         )
         row = await cursor.fetchone()
         if row:
-            return _row_to_dict(row, STREAMER_COLUMNS)
+            return _row_to_dict(row)
     return None
 
 
@@ -189,13 +204,13 @@ async def get_streamer_by_email(
     email: str, db_path: str = DB_PATH
 ) -> Optional[Dict[str, Any]]:
     """Busca streamer por email."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(
             "SELECT * FROM streamers WHERE lower(email) = lower(?)", (email,)
         )
         row = await cursor.fetchone()
         if row:
-            return _row_to_dict(row, STREAMER_COLUMNS)
+            return _row_to_dict(row)
     return None
 
 
@@ -203,7 +218,7 @@ async def list_streamers(
     approved_only: bool = False, db_path: str = DB_PATH
 ) -> List[Dict[str, Any]]:
     """Lista streamers. Se approved_only=True, retorna apenas aprovados."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         if approved_only:
             cursor = await db.execute(
                 "SELECT * FROM streamers WHERE approved = 1 ORDER BY created_at"
@@ -211,13 +226,13 @@ async def list_streamers(
         else:
             cursor = await db.execute("SELECT * FROM streamers ORDER BY created_at")
         rows = await cursor.fetchall()
-        return [_row_to_dict(row, STREAMER_COLUMNS) for row in rows]
+        return [_row_to_dict(row) for row in rows]
 
 
 async def count_streamers(approved_only: bool = False, db_path: str = DB_PATH) -> int:
     """Conta streamers sem carregar as linhas."""
     query = "SELECT COUNT(*) FROM streamers" + (" WHERE approved = 1" if approved_only else "")
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(query)
         return (await cursor.fetchone())[0]
 
@@ -225,7 +240,7 @@ async def count_streamers(approved_only: bool = False, db_path: str = DB_PATH) -
 async def rotate_key(streamer_id: str, column: str, db_path: str = DB_PATH) -> str:
     """Gera nova api_key ou pull_key; a anterior deixa de valer na hora."""
     new_key = {"api_key": _generate_api_key, "pull_key": _generate_pull_key}[column]()
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         await db.execute(f"UPDATE streamers SET {column} = ? WHERE id = ?", (new_key, streamer_id))
         await db.commit()
     return new_key
@@ -237,7 +252,8 @@ async def update_streamer(
     **kwargs: Any,
 ) -> bool:
     """Atualiza campos do streamer."""
-    allowed = {"name", "avatar_url", "color", "socials", "is_crown", "config", "approved", "email"}
+    allowed = {"name", "avatar_url", "color", "socials", "is_crown", "config", "approved",
+               "approved_by_admin", "email"}
     updates = {k: v for k, v in kwargs.items() if k in allowed}
 
     if not updates:
@@ -248,15 +264,14 @@ async def update_streamer(
         updates["socials"] = json.dumps(updates["socials"])
     if "config" in updates and isinstance(updates["config"], dict):
         updates["config"] = json.dumps(updates["config"])
-    if "is_crown" in updates:
-        updates["is_crown"] = 1 if updates["is_crown"] else 0
-    if "approved" in updates:
-        updates["approved"] = 1 if updates["approved"] else 0
+    for key in ("is_crown", "approved", "approved_by_admin"):
+        if key in updates:
+            updates[key] = 1 if updates[key] else 0
 
     set_clause = ", ".join(f"{k} = ?" for k in updates)
     values = list(updates.values()) + [streamer_id]
 
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         await db.execute(
             f"UPDATE streamers SET {set_clause} WHERE id = ?", values
         )
@@ -269,7 +284,7 @@ async def delete_streamer(
     streamer_id: str, db_path: str = DB_PATH
 ) -> bool:
     """Remove streamer."""
-    async with aiosqlite.connect(db_path) as db:
+    async with _connect(db_path) as db:
         cursor = await db.execute(
             "DELETE FROM streamers WHERE id = ?", (streamer_id,)
         )
@@ -280,5 +295,15 @@ async def delete_streamer(
 async def approve_streamer(
     streamer_id: str, db_path: str = DB_PATH
 ) -> bool:
-    """Aprova streamer."""
-    return await update_streamer(streamer_id, db_path=db_path, approved=True)
+    """Aprovação manual do admin: libera também o vídeo."""
+    return await update_streamer(streamer_id, db_path=db_path, approved=True, approved_by_admin=True)
+
+
+async def name_taken(name: str, exclude_id: str = "", db_path: str = DB_PATH) -> bool:
+    """Nome já usado por outro streamer, sem diferenciar maiúsculas (acentuadas também)."""
+    # shortcut: varre os nomes em Python (lower() do SQLite só cobre ASCII); serve para
+    # centenas de streamers, trocar por coluna normalizada com UNIQUE se crescer muito.
+    wanted = name.strip().casefold()
+    async with _connect(db_path) as db:
+        cursor = await db.execute("SELECT name FROM streamers WHERE id != ?", (exclude_id,))
+        return any(row["name"].strip().casefold() == wanted for row in await cursor.fetchall())

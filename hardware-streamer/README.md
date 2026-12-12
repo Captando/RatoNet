@@ -57,6 +57,8 @@ python -m ratonet.field.main --video
 
 O servidor precisa ser `wss://`. O agente recusa `ws://` fora de `localhost`, salvo com `--allow-insecure` (só em rede confiável). Se o servidor recusar a key (rotacionada ou inválida) ou o cadastro não estiver aprovado, o agente para em vez de reconectar: corrija o `.env` e reinicie.
 
+Se outra conexão com a mesma key assumir a sessão (close 4000), o agente espera 30 s e tenta de novo; se não foi você, rotacione a key no painel. Com `--video` e câmera `/dev/videoN`, o áudio vem de `FIELD_AUDIO_DEVICE` (ALSA); vazio, vai silêncio. Erros do FFmpeg aparecem no log como WARNING.
+
 ## Dependências de sistema (fora do pip)
 
 - `ping` (normalmente já disponível)

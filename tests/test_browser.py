@@ -77,8 +77,11 @@ def test_pending_registration_is_text_in_admin(browser_page, web_origin):
     streamer = {'id': 'test-id', 'name': payload, 'email': payload,
                 'avatar_url': 'x" onerror="window.__xss=1', 'color': 'red" onmouseover="window.__xss=1',
                 'approved': False, 'is_live': False}
+    # Aprovado sem avatar: a inicial é local, o nome não vai para ui-avatars.com
+    no_avatar = {'id': 'other', 'name': 'Sem Avatar', 'email': 'a@b.c', 'avatar_url': '',
+                 'color': '#ff6600', 'approved': True, 'approved_by_admin': True, 'is_live': False}
     page.route('**/api/**', lambda route: route.fulfill(json=(
-        [streamer] if urlsplit(route.request.url).path == '/api/admin/streamers' else {})))
+        [streamer, no_avatar] if urlsplit(route.request.url).path == '/api/admin/streamers' else {})))
     page.goto(web_origin + '/admin/')
     page.locator('#login-token').fill('fake-admin-token')
     page.evaluate('doLogin()')
@@ -86,7 +89,7 @@ def test_pending_registration_is_text_in_admin(browser_page, web_origin):
     page.wait_for_function("document.getElementById('streamers-table').textContent.includes('<img')")
     assert page.locator('#streamers-table').inner_text().count(payload) == 2
     assert page.locator('#streamers-table [onerror]').count() == 0
-    assert page.locator('#streamers-table img').count() == 0  # avatar pendente não é carregado
+    assert page.locator('#streamers-table img').count() == 0  # pendente e sem avatar: só a inicial
     assert page.evaluate('window.__xss || 0') == 0
     assert page.evaluate("[sessionStorage.getItem('ratonet_admin_token'), "
                          "localStorage.getItem('ratonet_admin_token')]") == ['fake-admin-token', None]
@@ -144,6 +147,11 @@ def test_pwa_websocket_sends_key_as_first_message(browser_page, web_origin):
     page.evaluate('tracking = true; connectWS(); __sockets[0].onopen()')
     assert page.evaluate('__sockets[0].url').endswith('/ws/field/gps-test?source=gps')
     assert json.loads(page.evaluate('__sockets[0].sent[0]')) == {'type': 'auth', 'key': 'fake-key'}
+    # 4000 (sessão assumida por outra conexão) não para o rastreio; 4001 (key inválida) para.
+    page.evaluate("__sockets[0].onclose({code: 4000, reason: 'Sessão substituída'})")
+    assert page.evaluate('tracking') is True and page.evaluate('reconnectTimer') is not None
+    page.evaluate("clearTimeout(reconnectTimer); connectWS(); __sockets[1].onclose({code: 4001})")
+    assert page.evaluate('tracking') is False
 
 
 def test_queue_drops_points_older_than_a_day(browser_page, web_origin):
@@ -189,6 +197,14 @@ def test_dashboard_plots_only_public_positions(browser_page, web_origin):
     hidden = {**public, 'gps': None, 'location_public': False}
     send({'type': 'streamer_update', 'data': {'streamer_id': 'pub', 'streamer': hidden}})
     page.wait_for_function('Object.keys(markers).length === 0')
+
+
+def test_location_overlay_never_shows_raw_coordinates(browser_page, web_origin):
+    page = browser_page
+    data = {'is_live': True, 'gps': {'lat': -23.5505, 'lng': -46.6333}, 'location_name': ''}
+    page.route('**/api/**', lambda route: route.fulfill(json=data))
+    page.goto(web_origin + '/static/overlays/location.html?streamer_id=x&pull_key=pk')
+    page.wait_for_function("document.getElementById('location').textContent === 'Localizando...'")
 
 
 def test_queue_is_scoped_per_streamer(browser_page, web_origin):

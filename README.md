@@ -42,7 +42,7 @@ O sistema tem três responsabilidades. Na VPS, um único processo FastAPI gerenc
 - **GPS** — Posição, velocidade, altitude, heading, satélites (via gpsd)
 - **Hardware** — CPU, temperatura, RAM, disco, bateria (via psutil)
 - **Rede** — RTT, jitter, packet loss, bandwidth por interface
-- **Starlink** — Latência, velocidade, obstrução (via gRPC)
+- **Starlink** — Latência, velocidade, obstrução (via gRPC). Experimental: exige `grpcio` e os protos `spacex.api.device`, gerados à parte (por exemplo com o [starlink-grpc-tools](https://github.com/sparky8512/starlink-grpc-tools)) e fora das dependências do RatoNet. Sem eles o agente avisa no log e manda a Starlink como desconectada
 - **Reverse geocoding** — Nome do bairro/cidade via OpenStreetMap Nominatim
 
 ### Bonding de Rede
@@ -55,7 +55,7 @@ O sistema tem três responsabilidades. Na VPS, um único processo FastAPI gerenc
 - Saúde baseada em frames realmente recebidos pelo FFmpeg, por streamer
 - Estados: UNKNOWN (aguardando vídeo), HEALTHY, DEGRADED e DOWN
 - Telemetria conectada não significa vídeo recebido. O indicador mede a entrada de vídeo, não confirma publicação na plataforma de destino
-- Troca automática de cena OBS (LIVE ↔ BRB) via OBS WebSocket
+- Troca automática de cena OBS (LIVE ↔ BRB) via OBS WebSocket. Se o OBS abrir depois do servidor ou reiniciar, a automação reconecta na próxima mudança de estado do vídeo
 - Delay configurável para evitar flapping
 - Configure `OBS_STREAMER_ID` para selecionar o streamer que controla a instância OBS
 
@@ -246,7 +246,7 @@ Para desenvolvimento local, use `docker compose up -d --build` e `http://localho
 
 - `ADMIN_TOKEN` com no mínimo 24 caracteres aleatórios.
 - Rate limit em memória, por IP: cadastro (`/api/register`) 5 por hora; falhas de API key 20 a cada 5 minutos (429 no REST, close 4029 no WebSocket); falhas de token admin 10 a cada 15 minutos. Na API key só a tentativa errada é bloqueada: a key correta passa mesmo de um IP que estourou o limite (CGNAT do 4G). No admin o IP bloqueado espera os 15 minutos inclusive com o token certo, para que o 429 não revele quando um palpite acertou. IPv6 conta pela rede /64. Atrás de proxy, o IP vem do `X-Forwarded-For` dos proxies listados em `FORWARDED_ALLOW_IPS`: liste só a rede do proxy, nunca `*` (com `*` o uvicorn usa o primeiro IP do header, que o cliente escolhe quando o proxy acrescenta ao header em vez de sobrescrever). O Compose já configura isso: o Caddy roda na rede do host, para ver o IP real também de clientes IPv6, e repassa ao app pelo loopback (`127.0.0.1:8000`).
-- `DB_AUTO_APPROVE=true` abre a plataforma: qualquer cadastro anônimo aparece no mapa público e ganha um slot de vídeo (25 no total, `SRT_MAX_STREAMERS`), ou seja, terceiros podem esgotar a capacidade de vídeo. Mantenha `false` e aprove pelo `/admin/`.
+- `DB_AUTO_APPROVE=true` abre a plataforma: qualquer cadastro anônimo manda telemetria e aparece no mapa público. Vídeo não: a conta só recebe slot de vídeo (25 no total, `SRT_MAX_STREAMERS`) e FFmpeg depois que o admin a confirma em `/admin/`, para que cadastros anônimos não esgotem as entradas. Até lá o agente com `--video` conecta só com telemetria e avisa no log; depois da confirmação, reinicie o agente para o vídeo subir. Mesmo assim, prefira `false` e aprove pelo `/admin/`.
 - Rode servidor e agente sob Docker ou systemd. Assim o FFmpeg e o `srtla_send` morrem junto com o processo principal; rodando solto, um `kill -9` deixa FFmpeg órfão segurando portas e câmera.
 - `RTMP_ALLOW_PRIVATE_HOSTS=true` aceita destinos em loopback e rede privada. Use só em testes.
 - O filtro de destinos RTMP olha o endereço escrito na URL; um nome DNS que resolva para IP interno passa. Para fechar de vez, bloqueie no firewall a saída do container para loopback, rede privada e link-local (`169.254.0.0/16`).
@@ -319,12 +319,9 @@ FIELD_SERVER_WS_URL=wss://seu-dominio/ws/field
 FIELD_TELEMETRY_INTERVAL_S=1.0
 FIELD_GPS_DEVICE=localhost:2947
 FIELD_STARLINK_ADDR=192.168.100.1:9200
-
-# Health
-HEALTH_THRESHOLD_DEGRADED=70
-HEALTH_THRESHOLD_CRITICAL=40
-HEALTH_THRESHOLD_DOWN=10
 ```
+
+A saúde do vídeo usa limites fixos de frames recebidos (atraso acima de 2,5 s = DEGRADED, acima de 5 s = DOWN); `HEALTH_CHECK_INTERVAL_S` só define a frequência da checagem.
 
 ### Rodando
 
@@ -370,7 +367,7 @@ RATONET_BROWSER_TEST=1 pytest -q tests/test_browser.py
 RATONET_MEDIA_TEST=1 pytest -q tests/test_media_integration.py
 ```
 
-O teste de mídia usa vídeo sintético, SRT criptografado e dois receptores RTMP locais, e verifica os arquivos recebidos com `ffprobe`. Não usa contas de Twitch/YouTube. O GitHub Actions executa essas verificações em Linux.
+O teste de mídia usa vídeo sintético, SRT criptografado e dois receptores RTMP locais, e verifica os arquivos recebidos com `ffprobe`. Não usa contas de Twitch/YouTube. O GitHub Actions executa essas verificações em Linux com Python 3.11 e roda a suíte unitária também em 3.9 e 3.12. As dependências de teste ficam no extra `dev` do `pyproject.toml`; o `requirements.txt` e a imagem Docker levam só o necessário para rodar.
 
 ---
 
@@ -425,7 +422,7 @@ curl -X POST https://SEU-DOMINIO/api/register \
 # Anote o id, api_key e pull_key retornados
 ```
 
-> **Importante:** Se `DB_AUTO_APPROVE=false` (padrão), o admin precisa aprovar seu cadastro em `/admin/` antes de você conseguir conectar.
+> **Importante:** Se `DB_AUTO_APPROVE=false` (padrão), o admin precisa aprovar seu cadastro em `/admin/` antes de você conseguir conectar. Com `true`, telemetria e mapa funcionam na hora, mas o vídeo só é liberado depois que o admin confirmar a conta (reinicie o agente depois disso).
 
 ### 4. Configurar stream keys (no painel web)
 
@@ -449,7 +446,13 @@ python -m ratonet.field.main --video
 
 O agente lê ID, API key e servidor do `.env`. Evite `--key`: a linha de comando aparece em `ps` para qualquer usuário. Ele recusa `ws://` fora de localhost (salvo com `--allow-insecure`) e para de reconectar quando o servidor recusa a key (close 4001, por exemplo após rotação) ou o cadastro não está aprovado (4003). Nesses casos ele sai com código 0; por isso a unit abaixo usa `Restart=on-failure`, que reinicia só em falha e não fica martelando o servidor com a key velha.
 
+Se outra conexão com a mesma API key assumir a sessão (close 4000, "Sessão substituída"), o agente registra um erro, espera 30 s e tenta de novo. Se não foi você (um encoder reserva, por exemplo), rotacione a key no painel: alguém tem a sua.
+
+Áudio com `--video`: câmera V4L2 (`/dev/videoN`) só entrega imagem. Indique o dispositivo ALSA da placa de captura ou do microfone em `FIELD_AUDIO_DEVICE` (por exemplo `hw:1,0`; liste com `arecord -l`). Vazio, o encoder manda silêncio, para os destinos RTMP receberem uma faixa de áudio. No macOS, use `FIELD_VIDEO_DEVICE=avfoundation:0:0` (índices de vídeo e áudio de `ffmpeg -f avfoundation -list_devices true -i ""`). Erros do FFmpeg aparecem no log como WARNING.
+
 ### 6. Rodar como serviço (auto-start no boot)
+
+Com o agente ligado desde o boot, a telemetria chega ao painel e aos overlays, mas o mapa público só mostra você (posição e selo Live) quando há vídeo chegando à VPS ou a PWA está compartilhando a posição. O equipamento ligado em casa não aparece no mapa.
 
 ```bash
 sudo tee /etc/systemd/system/ratonet-field.service > /dev/null << 'EOF'
@@ -499,6 +502,8 @@ sudo dpkg-reconfigure gpsd
 cgps -s  # deve mostrar coordenadas após fix
 ```
 
+Sem fix (túnel, receptor sem céu) ou sem receptor, o agente não manda posição: o mapa mantém a última posição real, ou a da PWA. O gpsd sem dispositivo também não trava o resto da telemetria.
+
 Se não tiver GPS USB, use a **PWA GPS Tracker** no celular: acesse `https://SEU-DOMINIO/pwa/` e inicie o tracking. Ela pode funcionar ao mesmo tempo que o hardware; GPS recente do celular tem prioridade sobre o GPS do equipamento.
 
 ---
@@ -515,6 +520,8 @@ curl -X POST http://localhost:8000/api/register \
 ```
 
 Retorna `id`, `api_key` (escrita), `pull_key` (leitura para overlays) e `server_url` (URL do `/ws/field`). Limite de 5 cadastros por hora por IP.
+
+O nome é único, sem diferenciar maiúsculas e minúsculas: cadastro ou troca de nome (`PUT /api/me`) para um nome já usado por outro streamer retorna 409. Assim ninguém põe no mapa um marcador com o nome de outro streamer.
 
 As rotas `/api/me*` e `POST /api/location` recebem a API key no header `Authorization: Bearer SUA_API_KEY`. O parâmetro `?api_key=` ainda funciona, mas a URL acaba em logs e histórico.
 
@@ -534,11 +541,21 @@ Depois de rotacionar a API key, atualize `FIELD_API_KEY` no `.env` do equipament
 
 ### Localização pública
 
-Por padrão a posição aparece no mapa público. Para esconder, desmarque a opção no painel ou use a API (o mapa mostra o streamer sem `gps` nem `location_name`; os overlays com pull key continuam recebendo a posição):
+A posição só aparece no mapa público enquanto você está ao vivo: vídeo chegando à VPS ou PWA com o tracking ativo. O agente conectado sozinho não publica posição nem selo Live. Os overlays (pull key) recebem a posição sempre que o agente está conectado.
+
+Por padrão, durante a live, a posição aparece no mapa público. Para esconder, desmarque a opção no painel ou use a API (o mapa mostra o streamer sem `gps` nem `location_name`; os overlays com pull key continuam recebendo a posição):
 
 ```bash
 curl -X PUT https://SEU-DOMINIO/api/me -H "Authorization: Bearer SUA_API_KEY" \
   -H "Content-Type: application/json" -d '{"public_location": false}'
+```
+
+### Excluir a conta
+
+O titular pode apagar a própria conta pelo painel ou pela API. Saem do banco nome, e-mail, keys, destinos RTMP e token LivePix; as sessões abertas (agente e PWA) caem com 4001 e a posição sai da memória do servidor. Não há como desfazer.
+
+```bash
+curl -X DELETE https://SEU-DOMINIO/api/me -H "Authorization: Bearer SUA_API_KEY"
 ```
 
 ### Configurar Stream Keys
@@ -567,7 +584,8 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 |---|---|---|---|
 | POST | `/api/register` | — | Cadastro de streamer (5/hora por IP) |
 | GET | `/api/me` | api_key | Dados do próprio perfil |
-| PUT | `/api/me` | api_key | Atualizar perfil (inclui `public_location`) |
+| PUT | `/api/me` | api_key | Atualizar perfil (inclui `public_location`; nome único) |
+| DELETE | `/api/me` | api_key | Excluir a própria conta e derrubar as sessões |
 | POST | `/api/me/rotate-key` | api_key | Gera nova API key e derruba as sessões abertas |
 | POST | `/api/me/rotate-pull-key` | api_key | Gera nova pull key |
 | GET | `/api/me/config` | api_key | Config pronta para field agent |
@@ -712,7 +730,7 @@ RatoNet/
 │       ├── main.py               # Entry point do ciclo de vida unificado FastAPI
 │       ├── srt_receiver.py       # Portas limitadas/reutilizáveis + proxy SRTLA
 │       ├── relay.py              # RTMP relay (FFmpeg)
-│       ├── health.py             # Health monitor (score 0-100)
+│       ├── health.py             # Estados de saúde usados pela automação do OBS
 │       └── obs_controller.py     # OBS WebSocket (troca de cena)
 │
 ├── static/                       # Arquivos estáticos
@@ -737,13 +755,24 @@ RatoNet/
 │       ├── icon-192.svg          # Ícone app
 │       └── icon-512.svg          # Ícone app (grande)
 │
+├── scripts/
+│   ├── build_field_bundle.py     # Pacote do field agent (hardware-streamer)
+│   └── docker-entrypoint.sh      # Entrada do container (troca para usuário sem root)
+│
 └── tests/                        # Testes (pytest)
     ├── test_config.py            # Configuração
     ├── test_models.py            # Pydantic models
     ├── test_geocoder.py          # Geocoder + haversine
+    ├── test_geocoder_async.py    # Geocoder assíncrono (não bloqueia, espaça requisições)
     ├── test_db.py                # CRUD SQLite
     ├── test_routes.py            # Endpoints REST
-    └── test_relay.py             # Relay + PortAllocator
+    ├── test_security.py          # Auth, rotação de keys, privacidade, limites e logs
+    ├── test_sessions.py          # Sessões do agente e da PWA, capacidade de vídeo, broadcast
+    ├── test_websocket_routes.py  # WebSocket real: GPS e hardware na mesma live
+    ├── test_relay.py             # Relay, PortAllocator, SRTLA e OBS
+    ├── test_field.py             # Field agent: encoder, GPS, reconexão, bundle
+    ├── test_browser.py           # Navegador (Playwright, opt-in)
+    └── test_media_integration.py # SRT → FFmpeg → RTMP real (opt-in)
 ```
 
 ---
@@ -752,9 +781,9 @@ RatoNet/
 
 | API | Uso | Auth |
 |---|---|---|
-| **Nominatim (OpenStreetMap)** | Reverse geocoding (coordenadas → nome do local) | Nenhuma (rate limit: 1 req/s) |
+| **Nominatim (OpenStreetMap)** | Reverse geocoding (coordenadas → nome do local) | Nenhuma (rate limit: 1 req/s; identifique a instalação em `DASHBOARD_GEOCODER_USER_AGENT`) |
 | **gpsd** | Dados GPS do receptor (via socket local) | Local |
-| **Starlink gRPC** | Telemetria do dish Starlink | Local (rede 192.168.100.x) |
+| **Starlink gRPC** | Telemetria do dish Starlink (experimental) | Local (rede 192.168.100.x) |
 | **OBS WebSocket** | Controle de cenas (fallback automático) | Password local |
 
 O sistema pode ser estendido para consumir qualquer API REST/WebSocket. A arquitetura modular permite adicionar novos coletores de telemetria em `ratonet/field/telemetry.py` ou novos endpoints em `ratonet/dashboard/routes.py`.

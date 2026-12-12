@@ -188,7 +188,7 @@ class NetworkMonitor:
         detected = detect_interfaces()
         if self.forced_interfaces:
             detected = [d for d in detected if d["interface"] in self.forced_interfaces]
-        log.info(
+        log.debug(
             "Interfaces detectadas: %s",
             ", ".join(f'{d["interface"]} ({d["type"]})' for d in detected) or "nenhuma",
         )

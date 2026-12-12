@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from ratonet.common.logger import get_logger
 from ratonet.config import settings
 from ratonet.dashboard import db, ratelimit
+from ratonet.dashboard.routes import delete_account
 from ratonet.dashboard.ws_handler import manager
 
 log = get_logger("admin")
@@ -16,11 +17,17 @@ admin_router = APIRouter(prefix="/api/admin")
 
 MIN_ADMIN_TOKEN_LENGTH = 24
 # O painel admin só usa estes campos; config (stream keys, LivePix) e pull_key ficam fora.
-_ADMIN_FIELDS = ("id", "name", "email", "avatar_url", "color", "is_crown", "approved", "created_at")
+_ADMIN_FIELDS = ("id", "name", "email", "avatar_url", "color", "is_crown", "approved",
+                 "approved_by_admin", "created_at")
 
 
 def admin_token_configured() -> bool:
     return len(settings.admin.token) >= MIN_ADMIN_TOKEN_LENGTH
+
+
+def _origin(request: Request) -> str:
+    """IP de quem usou o token, para a trilha de auditoria."""
+    return request.client.host if request.client else "?"
 
 
 def _verify_admin_token(request: Request, authorization: str = Header(default="")):
@@ -61,23 +68,25 @@ async def list_all_streamers(admin: None = Depends(_verify_admin_token)):
 @admin_router.post("/streamers/{streamer_id}/approve")
 async def approve_streamer(
     streamer_id: str,
+    request: Request,
     admin: None = Depends(_verify_admin_token),
 ):
-    """Aprova um streamer pendente."""
+    """Aprova um streamer pendente, ou libera o vídeo de uma conta aprovada automaticamente."""
     streamer = await db.get_streamer_by_id(streamer_id, db_path=settings.database.path)
     if not streamer:
         raise HTTPException(status_code=404, detail="Streamer não encontrado")
-    if streamer["approved"]:
+    if streamer["approved_by_admin"]:
         return {"message": "Streamer já está aprovado", "id": streamer_id}
 
     await db.approve_streamer(streamer_id, db_path=settings.database.path)
-    log.info("Streamer aprovado: %s (%s)", streamer["name"], streamer_id)
+    log.info("Admin aprovou %s (%s) de %s", streamer["name"], streamer_id, _origin(request))
     return {"message": "Streamer aprovado", "id": streamer_id, "name": streamer["name"]}
 
 
 @admin_router.post("/streamers/{streamer_id}/crown")
 async def toggle_crown(
     streamer_id: str,
+    request: Request,
     admin: None = Depends(_verify_admin_token),
 ):
     """Marca/desmarca streamer como host (crown)."""
@@ -87,12 +96,16 @@ async def toggle_crown(
 
     new_crown = not streamer["is_crown"]
     await db.update_streamer(streamer_id, db_path=settings.database.path, is_crown=new_crown)
+    await manager.update_profile(streamer_id, is_crown=new_crown)
+    log.info("Admin %s crown de %s (%s) de %s", "ativou" if new_crown else "desativou",
+             streamer["name"], streamer_id, _origin(request))
     return {"message": f"Crown {'ativado' if new_crown else 'desativado'}", "is_crown": new_crown}
 
 
 @admin_router.post("/streamers/{streamer_id}/rotate-key")
 async def rotate_streamer_key(
     streamer_id: str,
+    request: Request,
     admin: None = Depends(_verify_admin_token),
 ):
     """Gera nova API key para o dono recuperar a conta se a key vazou (e foi trocada por outro)."""
@@ -102,13 +115,15 @@ async def rotate_streamer_key(
 
     new_key = await db.rotate_key(streamer_id, "api_key", db_path=settings.database.path)
     await manager.remove_streamer(streamer_id, code=4001, reason="API key rotacionada")
-    log.info("API key rotacionada pelo admin: %s (%s)", streamer["name"], streamer_id)
+    log.info("Admin rotacionou a API key de %s (%s) de %s", streamer["name"], streamer_id,
+             _origin(request))
     return {"api_key": new_key}
 
 
 @admin_router.delete("/streamers/{streamer_id}")
 async def remove_streamer(
     streamer_id: str,
+    request: Request,
     admin: None = Depends(_verify_admin_token),
 ):
     """Remove streamer da plataforma."""
@@ -116,9 +131,8 @@ async def remove_streamer(
     if not streamer:
         raise HTTPException(status_code=404, detail="Streamer não encontrado")
 
-    await db.delete_streamer(streamer_id, db_path=settings.database.path)
-    await manager.remove_streamer(streamer_id)
-    log.info("Streamer removido: %s (%s)", streamer["name"], streamer_id)
+    await delete_account(streamer_id, code=1008, reason="Removido pelo admin")
+    log.info("Admin removeu %s (%s) de %s", streamer["name"], streamer_id, _origin(request))
     return {"message": "Streamer removido", "name": streamer["name"]}
 
 

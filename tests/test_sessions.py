@@ -160,6 +160,89 @@ async def test_slow_dashboard_client_is_dropped_and_closed(manager):
     slow.close.assert_awaited_once()
 
 
+def gps_msg(lat, lng, fix='3d', **extra):
+    return json.dumps({'type': 'gps', 'streamer_id': 'streamer',
+                       'data': {'lat': lat, 'lng': lng, 'fix': fix}, **extra})
+
+
+async def test_gps_without_fix_is_ignored(manager):
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    await manager.handle_field_message('streamer', gps_msg(-23.5, -46.6), ws)
+    await manager.handle_field_message('streamer', gps_msg(-22.9, -43.2, fix='none'), ws)
+    await manager.handle_field_message('streamer', gps_msg(0, 0), ws)
+    assert manager.streamers['streamer'].gps.lat == -23.5
+    from datetime import datetime, timezone
+    from ratonet.dashboard.models import GPSPosition
+    assert not await manager.update_gps('streamer', GPSPosition(), datetime.now(timezone.utc), 'gps')
+
+
+async def test_agent_alone_is_not_public_until_video_or_pwa(manager):
+    from ratonet.dashboard.models import HealthStatus
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    await manager.handle_field_message('streamer', gps_msg(-23.5, -46.6), ws)
+    streamer = manager.streamers['streamer']
+    view = manager.public_view(streamer)
+    assert view['is_live'] is False and view['gps'] is None  # agente do boot, sem vídeo
+    streamer.health = HealthStatus(state=HealthState.DEGRADED)
+    assert manager.public_view(streamer)['gps']['lat'] == -23.5  # vídeo chegando
+    streamer.health = HealthStatus(state=HealthState.CRITICAL)
+    assert manager.public_view(streamer)['is_live'] is False
+    pwa = AsyncMock()
+    await manager.connect_field(pwa, 'streamer', profile(), source='gps')
+    assert manager.public_view(streamer)['is_live'] is True  # PWA aberta: compartilhamento explícito
+    await manager.handle_field_message('streamer', gps_msg(-22.9, -43.2), pwa, source='gps')
+    await manager.disconnect_field('streamer', pwa, source='gps')
+    assert manager.public_view(streamer)['gps']['lat'] == -22.9  # último ponto ainda recente
+    from datetime import timedelta
+    manager._gps_times['streamer'] -= timedelta(seconds=61)
+    view = manager.public_view(streamer)
+    assert view['is_live'] is False and view['gps'] is None  # PWA parou; o agente sem fix não mantém
+
+
+async def test_remove_streamer_keeps_lock_with_queued_waiter(manager):
+    lock = manager._locks['streamer']
+    await lock.acquire()
+    removal = asyncio.create_task(manager.remove_streamer('streamer'))
+    await asyncio.sleep(0)
+    waiter = asyncio.create_task(lock.acquire())  # ex.: um connect_field na fila
+    await asyncio.sleep(0)
+    lock.release()
+    await removal
+    assert manager._locks['streamer'] is lock  # quem espera e quem vier depois usam o mesmo lock
+    await waiter
+    lock.release()
+
+
+async def test_skewed_agent_clock_uses_server_time_and_warns_once(manager, caplog):
+    from datetime import datetime, timedelta, timezone
+    ws = AsyncMock()
+    await manager.connect_field(ws, 'streamer', profile())
+    for lat in (-23.5, -23.6):
+        stale = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        await manager.handle_field_message('streamer', gps_msg(lat, -46.6, timestamp=stale), ws)
+    assert manager.streamers['streamer'].gps.lat == -23.6
+    assert abs((datetime.now(timezone.utc) - manager._gps_times['streamer']).total_seconds()) < 5
+    assert caplog.text.count('Relógio do field agent') == 1
+
+
+async def test_maintenance_survives_a_failing_streamer(manager, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from ratonet.config import settings
+    monkeypatch.setattr(settings.health, 'check_interval_s', 0.01)
+    broken = SimpleNamespace(health=Mock(side_effect=RuntimeError('boom')))
+    manager.streamer_relay.relays['streamer'] = broken
+    manager.ensure_streamer(profile())
+    task = asyncio.create_task(manager._maintenance())
+    await asyncio.sleep(0.05)
+    assert not task.done() and broken.health.call_count >= 2
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    manager.streamer_relay.relays.clear()
+
+
 async def test_session_end_forgets_cached_location(manager):
     from ratonet.dashboard import geocoder
     ws = AsyncMock()

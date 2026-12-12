@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import urlsplit
 
-import os
 from anyio import CancelScope
 
 from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
@@ -104,8 +103,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — restrito em produção se CORS_ORIGINS definido, senão permite tudo
-_cors_env = os.environ.get("CORS_ORIGINS", settings.dashboard.cors_origins)
+# CORS — restrito em produção se DASHBOARD_CORS_ORIGINS definido, senão permite tudo
+_cors_env = settings.dashboard.cors_origins
 _cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else ["*"]
 
 app.add_middleware(
@@ -222,6 +221,11 @@ async def ws_field(ws: WebSocket, streamer_id: str, key: str = Query(default="")
     if not streamer_data["approved"]:
         await ws.close(code=4003, reason="Streamer não aprovado. Aguarde aprovação do admin.")
         return
+    # Conta aprovada automaticamente (DB_AUTO_APPROVE) tem telemetria, mas não reserva slot de
+    # vídeo nem sobe FFmpeg: senão cadastros anônimos esgotariam as entradas da VPS.
+    if video and not streamer_data["approved_by_admin"]:
+        log.info("Vídeo negado a %s: conta ainda não confirmada pelo admin", streamer_id)
+        video = False
 
     # Conecta
     try:

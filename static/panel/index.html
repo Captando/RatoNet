@@ -119,6 +119,9 @@ tailwind.config = {
         </div>
         <button onclick="saveProfile()" class="bg-rato hover:bg-orange-600 text-white font-semibold py-2.5 px-6 rounded-lg transition">Salvar Perfil</button>
       </div>
+      <div class="mt-10 pt-6 border-t border-border">
+        <button onclick="deleteAccount()" class="bg-card border border-border hover:border-red-400 text-red-400 text-sm py-2 px-4 rounded-lg transition"><i class="fas fa-trash mr-1"></i> Excluir minha conta</button>
+      </div>
     </div>
 
     <!-- Tab: Stream Keys -->
@@ -270,7 +273,7 @@ function loadDashboard() {
   const s = STREAMER;
   document.getElementById('dash-name').textContent = s.name;
   const av = document.getElementById('dash-avatar');
-  av.src = safeURL(s.avatar_url) || `https://ui-avatars.com/api/?name=${encodeURIComponent(s.name)}&background=ff6600&color=fff&size=56`;
+  av.src = safeURL(s.avatar_url) || '/static/pwa/icon-192.svg';  // o nome não vai para terceiros
   av.style.borderColor = safeColor(s.color);
   if (s.health) document.getElementById('dash-health').textContent = s.health.score;
   if (s.gps) {
@@ -316,7 +319,14 @@ async function saveProfile() {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (r.ok) { showToast('Perfil salvo!'); const me = await (await api('/api/me')).json(); STREAMER = me; loadDashboard(); }
-  else showToast('Erro ao salvar', true);
+  else showToast(r.status === 409 ? 'Nome já usado por outro streamer' : 'Erro ao salvar', true);
+}
+
+async function deleteAccount() {
+  if (!confirm('Excluir sua conta? Perfil, API key, pull key, destinos e token LivePix são apagados e as sessões ao vivo caem. Isto não pode ser desfeito.')) return;
+  const r = await api('/api/me', { method: 'DELETE' });
+  if (!r.ok) return showToast('Erro ao excluir a conta', true);
+  doLogout();
 }
 
 async function savePublicLocation(visible) {

@@ -87,13 +87,17 @@ class FieldAgent:
                 await self._connect_and_run()
             except websockets.ConnectionClosed as e:
                 code = e.rcvd.code if e.rcvd else None
-                if code in (4000, 4001, 4003, 1008):
+                if code in (4001, 4003, 1008):
                     # Reconectar não resolve (key inválida/rotacionada, não aprovado, removido).
                     log.error("Sessão encerrada pelo servidor (%s): %s", code,
                               e.rcvd.reason if e.rcvd else "")
                     self._running = False
                     break
-                await asyncio.sleep(60 if code == 4029 else 3)
+                if code == 4000:
+                    # Outra conexão com a mesma key assumiu a sessão; parar de vez entregaria a live a ela.
+                    log.error("Sessão substituída por outra conexão com esta API key; tentando de novo "
+                              "em 30 s. Se não foi você, rotacione a key no painel")
+                await asyncio.sleep({4000: 30, 4029: 60}.get(code, 3))
             except Exception as e:
                 log.error("Conexão perdida: %s — reconectando em 3s", e)
                 await asyncio.sleep(3)
@@ -131,8 +135,13 @@ class FieldAgent:
                 ready = json.loads(await asyncio.wait_for(ws.recv(), 20))
                 if ready.get("type") != "session_ready":
                     raise RuntimeError("Servidor não negociou a sessão")
-                if self.enable_video:
-                    await self._start_video(ready["data"]["video"])
+                video = (ready.get("data") or {}).get("video")
+                if self.enable_video and video:
+                    await self._start_video(video)
+                elif self.enable_video:
+                    # Conta auto-aprovada ainda sem confirmação do admin: reconectar em loop não libera o vídeo.
+                    log.warning("Servidor não liberou vídeo para esta conta; seguindo só com telemetria. "
+                                "Depois que o admin confirmar a conta, reinicie o agente")
                 tasks = [asyncio.create_task(self._telemetry_loop()),
                          asyncio.create_task(self._network_loop()),
                          asyncio.create_task(self._receive_loop())]
@@ -204,7 +213,9 @@ class FieldAgent:
                 raise RuntimeError("Não foi possível iniciar srtla_send")
             output = self._bonding.get_primary_srt_url()
         self._encoder = SRTEncoder(
-            device=settings.field.video_device, bitrate=settings.field.video_bitrate,
+            device=settings.field.video_device,
+            audio_device=settings.field.audio_device,
+            bitrate=settings.field.video_bitrate,
             resolution=settings.field.video_resolution, codec=settings.field.video_codec,
             srt_url=output, latency_ms=config["latency_ms"], passphrase=config["passphrase"])
         await self._encoder.start()

@@ -74,7 +74,8 @@ async function poll() {
     if (data.location_name) {
       $location.textContent = data.location_name;
     } else if (data.gps && (data.gps.lat !== 0 || data.gps.lng !== 0)) {
-      $location.textContent = `${data.gps.lat.toFixed(4)}, ${data.gps.lng.toFixed(4)}`;
+      // Sem nome do geocoder, nada de coordenadas: a live mostraria a posição exata.
+      $location.textContent = 'Localizando...';
     } else {
       $location.textContent = 'Aguardando GPS...';
     }

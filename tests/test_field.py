@@ -44,11 +44,12 @@ def test_field_bundle_contains_canonical_sources_and_no_secrets(tmp_path):
     import tarfile
     from pathlib import Path
     from scripts.build_field_bundle import build
+    root = Path(__file__).resolve().parents[1]
     target = tmp_path / 'field.tar.gz'
     build(target)
     with tarfile.open(target) as archive:
         code = archive.extractfile('ratonet-field/ratonet/field/main.py').read()
-        assert code == Path('ratonet/field/main.py').read_bytes()
+        assert code == (root / 'ratonet/field/main.py').read_bytes()
         assert not any(name.endswith('/.env') or '/dashboard/' in name for name in archive.getnames())
 
 
@@ -122,7 +123,8 @@ async def test_agent_authenticates_in_first_message_and_stops_on_4001(monkeypatc
     assert not agent._running
 
 
-async def test_agent_reconnects_after_auth_timeout_4008(monkeypatch):
+@pytest.mark.parametrize('code,delay', [(4008, 3), (4000, 30)])
+async def test_agent_reconnects_after_auth_timeout_or_replaced_session(monkeypatch, code, delay):
     import websockets
     from websockets.frames import Close
     from ratonet.field import main as field_main
@@ -134,7 +136,7 @@ async def test_agent_reconnects_after_auth_timeout_4008(monkeypatch):
             pass
 
         async def recv(self):
-            raise websockets.ConnectionClosed(Close(4008, 'Tempo esgotado'), None)
+            raise websockets.ConnectionClosed(Close(code, 'Sessão encerrada'), None)
 
         async def __aenter__(self):
             return self
@@ -150,7 +152,41 @@ async def test_agent_reconnects_after_auth_timeout_4008(monkeypatch):
     monkeypatch.setattr(field_main.asyncio, 'sleep', sleep)
     monkeypatch.setattr(agent.telemetry, 'start', AsyncMock())
     await agent.start()
-    assert slept == [3]
+    assert slept == [delay]
+
+
+async def test_agent_keeps_telemetry_when_server_denies_video(monkeypatch):
+    import json
+    import websockets
+    from websockets.frames import Close
+    from ratonet.field import main as field_main
+    agent = FieldAgent('id', 'wss://vps.example/ws/field', api_key='rn_secret', enable_video=True)
+    replies = iter([json.dumps({'type': 'session_ready', 'data': {'video': None}})])
+
+    class FakeWS:
+        async def send(self, data):
+            pass
+
+        async def recv(self):
+            # Conta auto-aprovada: sem vídeo; depois o teste encerra a sessão com 4001.
+            for reply in replies:
+                return reply
+            raise websockets.ConnectionClosed(Close(4001, 'fim do teste'), None)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(field_main.websockets, 'connect', lambda url: FakeWS())
+    monkeypatch.setattr(agent.telemetry, 'start', AsyncMock())
+    monkeypatch.setattr(agent, '_telemetry_loop', AsyncMock())
+    monkeypatch.setattr(agent, '_network_loop', AsyncMock())
+    monkeypatch.setattr(agent, '_start_video', AsyncMock())
+    await agent.start()
+    agent._telemetry_loop.assert_awaited_once()
+    agent._start_video.assert_not_awaited()
 
 
 @pytest.mark.parametrize('server,allowed', [
@@ -195,3 +231,61 @@ def test_wizard_writes_env_private_even_if_it_exists(tmp_path):
     _write_private(env, 'FIELD_API_KEY=rn_x\n')
     assert env.read_text() == 'FIELD_API_KEY=rn_x\n'
     assert env.stat().st_mode & 0o777 == 0o600
+
+
+async def test_gps_sends_only_real_fixes():
+    import socket
+    from types import SimpleNamespace
+    from ratonet.common.protocol import MessageType
+    from ratonet.field.telemetry import GPSCollector, TelemetryAggregator
+    gps = GPSCollector()
+    await gps.start()
+    assert gps._client.timeout  # gpsd sem receptor não pode prender a thread para sempre
+    tpv = {'class': 'TPV', 'mode': 1}
+    gps._client = SimpleNamespace(dict_stream=lambda **kw: iter([{'class': 'VERSION'}, tpv]))
+    assert await gps.collect() is None
+    tpv.update(mode=3, lat=-23.5, lon=-46.6, speed=10)
+    fix = await gps.collect()
+    assert (fix['lat'], fix['lng'], fix['fix'], fix['speed_kmh']) == (-23.5, -46.6, '3d', 36)
+
+    def timeout(**kw):
+        raise socket.timeout
+    gps._client = SimpleNamespace(dict_stream=timeout)
+    assert await gps.collect() is None
+    aggregator = TelemetryAggregator('id')
+    aggregator.gps = gps
+    types = [m.type for m in await aggregator.collect_all()]
+    assert MessageType.GPS not in types and MessageType.HARDWARE in types
+
+
+@pytest.mark.parametrize('device,audio,expected', [
+    ('/dev/video0', '', ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']),
+    ('/dev/video0', 'hw:1,0', ['-f', 'alsa', '-i', 'hw:1,0']),
+    ('avfoundation:0:0', '', ['-f', 'avfoundation', '-framerate', '30', '-i', '0:0']),
+])
+def test_encoder_inputs_carry_audio(device, audio, expected):
+    cmd = SRTEncoder(device=device, audio_device=audio, srt_url='srt://vps.example:9000')._build_command()
+    assert any(cmd[i:i + len(expected)] == expected for i in range(len(cmd)))
+
+
+async def test_encoder_backoff_resets_after_stable_run(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from ratonet.field import encoder as encoder_module
+    for launched_ago, expected in [(31, 2), (5, 15)]:
+        encoder = SRTEncoder(srt_url='srt://vps.example:9000')
+        encoder._running, encoder._restart_count = True, 7
+        encoder._process = SimpleNamespace(returncode=1)
+        encoder._launched_at = time.monotonic() - launched_ago
+        delays = []
+
+        async def sleep(delay):
+            delays.append(delay)
+
+        async def launch():
+            encoder._running = False
+
+        monkeypatch.setattr(encoder_module.asyncio, 'sleep', sleep)
+        monkeypatch.setattr(encoder, '_launch', launch)
+        await encoder._health_monitor()
+        assert delays == [2, expected]
