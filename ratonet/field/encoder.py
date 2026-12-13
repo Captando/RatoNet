@@ -118,9 +118,10 @@ class SRTEncoder:
                 cmd += ["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]
             cmd += ["-map", "0:v:0", "-map", "1:a:0"]
             # Captura simples: áudio à parte nunca acaba e, sem -shortest, a câmera cai, o FFmpeg segue
-            # só com o áudio e o monitor não relança. O mixer nunca para de mandar imagem: ali -shortest
-            # só serve ao stop com silêncio, e com microfone derrubaria a live quando ele desconecta.
-            if not self.mixer or audio == "silence":
+            # só com o áudio e o monitor não relança. O mixer nunca para de mandar imagem e o stop()
+            # encerra o processo: ali -shortest só atrapalha (no FFmpeg 6.x/8.0 a fila dele segura até
+            # 10 s de pacotes, e com microfone derrubaria a live quando ele desconecta).
+            if not self.mixer:
                 cmd.append("-shortest")
 
         # Encode
@@ -196,8 +197,8 @@ class SRTEncoder:
         if self._process and self._process.returncode is None:
             if self.mixer and self._process.stdin:
                 self._process.stdin.close()
-            else:
-                self._process.terminate()
+            # O áudio à parte do mixer nunca acaba: sem SIGTERM o FFmpeg só sairia no kill, 5 s depois.
+            self._process.terminate()
             try:
                 await asyncio.wait_for(self._process.wait(), timeout=5)
             except asyncio.TimeoutError:

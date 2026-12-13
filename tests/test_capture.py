@@ -84,9 +84,10 @@ def test_sources_ids_and_audio_mapping():
 
 
 @pytest.mark.parametrize(("options", "audio_map", "shortest"), [
-    # Mixer com microfone: a imagem nunca acaba, e -shortest derrubaria a live quando o microfone cai.
+    # Mixer: a imagem nunca acaba e o stop() encerra o FFmpeg. Com microfone, -shortest derrubaria a
+    # live quando ele cai; com silêncio, a fila do -shortest atrasava a saída em até 10 s (FFmpeg 6.x/8.0).
     ({"sources": [{"id": "a", "device": "/dev/video0"}], "audio_device": "hw:1,0"}, "1:a:0", False),
-    ({"sources": [{"id": "a", "device": "/dev/video0"}]}, "1:a:0", True),
+    ({"sources": [{"id": "a", "device": "/dev/video0"}]}, "1:a:0", False),
     ({"device": "/dev/video0", "audio_device": "hw:1,0"}, "1:a:0", True),
     ({"device": "dshow:Cam:audio=Mic"}, "0:a:0?", False),
     ({"device": "dshow:Cam"}, "1:a:0", True),
