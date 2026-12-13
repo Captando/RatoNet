@@ -632,7 +632,7 @@ Quando o field agent conectar com `--video`, o servidor negocia a entrada SRT e 
 
 Em `/ws/field`, a primeira mensagem do cliente deve ser `{"type": "auth", "key": "SUA_API_KEY"}`, em até 10 s. Key errada ou JSON inválido fecham com 4001; sem a auth em 10 s, 4008 (o cliente deve reconectar: em 4G lento a mensagem atrasa); cadastro não aprovado, 4003; excesso de falhas do mesmo IP, 4029. `?key=` na URL ainda é aceito para clientes antigos.
 
-Troca de câmera: `POST /api/me/camera` manda ao field agent da própria sessão `{"type": "select_camera", "data": {"camera_id": ..., "request_id": ...}}`, e o agente responde com a mensagem `camera_result` (`request_id`, `status` e `active_camera`). Só a sessão `source=field` que recebeu o comando pode confirmá-lo; sem resposta em 5 s, a rota devolve 504.
+Troca de câmera: `POST /api/me/camera` manda ao field agent da própria sessão `{"type": "select_camera", "data": {"camera_id": ..., "request_id": ...}}`, e o agente responde com a mensagem `camera_result` (`request_id`, `status` e `active_camera`). Só a sessão `source=field` que recebeu o comando pode confirmá-lo; sem resposta em 5 s, a rota devolve 504. No modo multicâmera o agente também manda a mensagem `cameras` (`ids` e `active`) quando a lista ou a câmera no ar muda; `GET /api/me` devolve isso em `cameras` e o painel do streamer mostra um botão por câmera em "Câmera no ar". Os nomes das câmeras só aparecem para o dono, nunca no mapa público.
 
 ---
 

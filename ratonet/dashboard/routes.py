@@ -141,6 +141,7 @@ async def get_my_profile(streamer: CurrentStreamer):
     """Retorna dados do próprio streamer."""
     safe = {k: v for k, v in streamer.items() if k != "api_key"}
     safe["public_location"] = _location_public(streamer)
+    safe["cameras"] = manager.cameras(streamer["id"])  # multicâmera: o painel mostra os botões de troca
     live = manager.streamers.get(streamer["id"])
     if live:
         safe["is_live"] = True

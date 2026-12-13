@@ -49,6 +49,8 @@
 .secao-cabeca { display: grid; gap: var(--e-8); }
 .secao-cabeca p, .bloco > p { color: var(--texto-2); max-width: var(--medida-texto); }
 .bloco > .botao, .campos > .botao, .campo > .botao { justify-self: start; }
+#dash-cam-seg { justify-self: start; max-width: 100%; }
+#dash-cam-seg button { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .campos { display: grid; gap: var(--e-20); }
 .acoes { display: flex; flex-wrap: wrap; gap: var(--e-8); }
 code { font-family: var(--fonte-numero); }
@@ -193,6 +195,10 @@ fieldset.campo legend span { font-weight: 400; color: var(--texto-3); }
             </div>
             <div id="dash-medidor" class="medidor" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Saúde do vídeo"></div>
             <p id="dash-health-msg" class="legenda texto-2"></p>
+          </div>
+          <div id="dash-cameras" class="bloco" hidden>
+            <div class="bloco-titulo" id="t-cameras">Câmera no ar</div>
+            <div id="dash-cam-seg" class="segmentado" role="group" aria-labelledby="t-cameras"></div>
           </div>
           <dl class="dados">
             <div><dt>Posição</dt><dd id="dash-gps"></dd></div>
@@ -389,10 +395,10 @@ async function api(path, options = {}, key = API_KEY) {
   return r;
 }
 
-async function lerErro(r) {  // { msg, loc } do detail do FastAPI (422 vem em lista)
+async function lerErro(r) {  // { msg, loc } do detail do FastAPI (422 vem em lista; a troca de câmera manda objeto)
   const d = (await r.json().catch(() => ({}))).detail;
   if (Array.isArray(d) && d[0]) return { msg: String(d[0].msg ?? '').replace(/^Value error, /, ''), loc: d[0].loc || [] };
-  return { msg: typeof d === 'string' ? d : '', loc: [] };
+  return { msg: typeof d === 'string' ? d : String(d?.message ?? ''), loc: [] };
 }
 function textoErro(r, e, padrao) {
   if (r.status === 429) return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
@@ -568,6 +574,51 @@ function pintarAoVivo() {
   const bat = Number(s.hardware?.battery_percent) || 0;  // 0 = aparelho sem sensor de bateria
   $('dash-bat-linha').hidden = bat <= 0;
   $('dash-battery').textContent = `${inteiro.format(bat)}%${s.hardware?.battery_charging ? ' · carregando' : ''}`;
+  pintarCameras();
+}
+
+// Troca de câmera: a lista vem do field agent (multicâmera). Com uma câmera só não há o que trocar.
+function pintarCameras() {
+  const ids = STREAMER.cameras?.ids || [];
+  $('dash-cameras').hidden = ids.length < 2;
+  if (ids.length < 2) return;
+  let seg = $('dash-cam-seg');
+  const chave = JSON.stringify(ids);
+  if (seg.dataset.ids !== chave) {  // o segmentado guarda os botões que achou ao ligar: lista nova, elemento novo
+    const novo = seg.cloneNode(false);
+    novo.dataset.ids = chave;
+    for (const id of ids) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.valor = b.title = b.textContent = id;
+      b.setAttribute('aria-pressed', String(id === STREAMER.cameras.active));
+      novo.append(b);
+    }
+    novo.addEventListener('segmentado:mudou', (e) => trocarCamera(e.detail.valor));
+    seg.replaceWith(novo);
+    seg = novo;
+  }
+  // com uma troca no ar, o botão clicado fica marcado até o agente responder
+  if (!seg.hasAttribute('aria-busy')) RatoUI.segmentado(seg).selecionar(STREAMER.cameras.active);
+}
+
+async function trocarCamera(id) {
+  const seg = $('dash-cam-seg');
+  if (seg.hasAttribute('aria-busy')) return;  // um corte por vez; o clique extra volta ao lugar no fim
+  seg.setAttribute('aria-busy', 'true');
+  let r = null;
+  try {
+    r = await api('/api/me/camera', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ camera_id: id }) });
+  } catch { /* r fica null */ }
+  seg.removeAttribute('aria-busy');
+  if (r?.ok) {
+    if (STREAMER.cameras) STREAMER.cameras.active = id;
+    showToast(`Câmera ${id} no ar.`);
+  } else {
+    showToast(r ? textoErro(r, await lerErro(r), 'Não deu para trocar a câmera') : `${SEM_REDE} A câmera não mudou.`, true);
+    atualizarAoVivo();  // o agente pode ter mudado de câmera sozinho
+  }
+  pintarCameras();
 }
 
 // Estado da live sem recarregar a página; o formulário em edição não é tocado.
@@ -577,7 +628,7 @@ async function atualizarAoVivo() {
     const r = await api('/api/me');
     if (!r.ok) return;
     const me = await r.json();
-    for (const k of ['is_live', 'gps', 'health', 'hardware', 'approved', 'approved_by_admin']) STREAMER[k] = me[k];
+    for (const k of ['is_live', 'gps', 'health', 'hardware', 'cameras', 'approved', 'approved_by_admin']) STREAMER[k] = me[k];
     updateStatus();
     pintarAoVivo();
     atualizarMapa();

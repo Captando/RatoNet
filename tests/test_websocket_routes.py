@@ -149,9 +149,70 @@ async def test_field_agent_receives_cut_and_reports_active_camera():
 
     ws.send.side_effect = finish
     await asyncio.wait_for(agent._receive_loop(), 1)
-    response = ProtocolMessage.model_validate_json(ws.send.call_args.args[0])
+    cameras, response = [ProtocolMessage.model_validate_json(c.args[0]) for c in ws.send.call_args_list]
+    # A lista chega antes da confirmação: quando o POST volta, o servidor já sabe a câmera no ar.
+    assert (cameras.type, cameras.data) == (MessageType.CAMERAS, {"ids": ["front"], "active": "front"})
     assert response.type == MessageType.CAMERA_RESULT
     assert response.streamer_id == "streamer"
     assert response.data == {"request_id": "check", "status": "unknown", "active_camera": "front"}
     for invalid in (["front"], "", "x" * 129, None):
         assert agent._select_camera(invalid) == ("unknown", "front")
+
+
+async def test_field_agent_reports_cameras_only_on_change():
+    agent = FieldAgent("streamer", "ws://localhost/ws/field", enable_video=True)
+    agent._ws = ws = AsyncMock()
+    await agent._send_cameras()  # sem mixer: nada a contar (e servidor antigo não recebe tipo novo)
+    assert not ws.send.called
+    mixer = CameraMixer([{"id": "front", "device": "/dev/video0"},
+                         {"id": "side", "device": "/dev/video1"}], "16x16", 10)
+    agent._encoder = SimpleNamespace(mixer=mixer, is_running=True)
+    await agent._send_cameras()
+    await agent._send_cameras()
+    mixer.active = "side"  # corte automático para a reserva
+    await agent._send_cameras()
+    agent._encoder = None
+    await agent._send_cameras()
+    assert [ProtocolMessage.model_validate_json(c.args[0]).data for c in ws.send.call_args_list] == [
+        {"ids": ["front", "side"], "active": "front"}, {"ids": ["front", "side"], "active": "side"},
+        {"ids": [], "active": ""}]
+
+
+def test_reported_cameras_reach_only_the_owner(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings.database, "path", str(tmp_path / "cameras.db"))
+    monkeypatch.setattr(manager, "_update_location", AsyncMock())
+    with TestClient(app) as client:
+        s = client.post("/api/register", json={"name": "Cams", "email": "cams@example.com"}).json()
+        asyncio.run(db.approve_streamer(s["id"], db_path=settings.database.path))
+
+        def mine():
+            return client.get("/api/me", headers={"Authorization": f"Bearer {s['api_key']}"}).json()["cameras"]
+
+        assert mine() is None
+        with client.websocket_connect("/ws/dashboard") as dashboard:
+            assert dashboard.receive_json()["type"] == "full_sync"
+            with client.websocket_connect(f"/ws/field/{s['id']}") as field:
+                field.send_json({"type": "auth", "key": s["api_key"]})
+                assert field.receive_json()["type"] == "session_ready"
+                dashboard.receive_json()
+
+                def report(ids, active):
+                    field.send_json({"type": "cameras", "streamer_id": s["id"], "data": {"ids": ids, "active": active}})
+                    # a telemetria seguinte chega ao mapa público: prova que a lista já foi processada
+                    field.send_json({"type": "hardware", "streamer_id": s["id"], "data": {"cpu_percent": 1}})
+                    return dashboard.receive_json()
+
+                public = report(["front", "side-secret"], "side-secret")
+                assert "side-secret" not in str(public)
+                state = {"ids": ["front", "side-secret"], "active": "side-secret"}
+                assert mine() == state
+                for ids, active in ((["a"], "b"), (["a"] * 17, "a"), ([1], 1), ("front", "f"), (["x" * 129], "x" * 129)):
+                    report(ids, active)
+                    assert mine() == state
+                report([], "")
+                assert mine() is None
+                report(["front", "side"], "front")
+                assert mine() == {"ids": ["front", "side"], "active": "front"}
+            assert dashboard.receive_json()["type"] == "streamer_offline"
+        assert mine() is None
+        assert not manager._cameras

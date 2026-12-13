@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Camera buttons in the streamer panel. In multi-camera mode the field agent reports its camera
+  IDs and the one on air (new `cameras` message, sent only when something changes), `GET /api/me`
+  returns them as `cameras`, and the panel shows one button per camera that calls
+  `POST /api/me/camera`. Only the owner sees the camera IDs; they are not sent to the public map.
+  Needs the field agent and the server updated together; an older agent just shows no buttons.
+
 ## [1.1.0] - 2026-12-12
 
 Camera capture for DJI Osmo and multi-camera setups. Update the field agent and the server

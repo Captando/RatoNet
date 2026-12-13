@@ -26,6 +26,7 @@ from ratonet.server.srt_receiver import PortAllocator, SRTLAReceiver
 
 log = get_logger("ws")
 CAMERA_COMMAND_TIMEOUT = 5
+MAX_CAMERAS = 16
 
 MAX_DASHBOARD_CLIENTS = 1000
 MAX_DASHBOARD_PER_IP = 20  # sem isso, uma máquina só ocupa o teto global e tira o mapa do ar
@@ -50,6 +51,7 @@ class ConnectionManager:
         self.field_agents: Dict[str, WebSocket] = {}
         self.gps_agents: Dict[str, WebSocket] = {}
         self._camera_requests = {}
+        self._cameras = {}  # sessão de campo -> {"ids", "active"}
         self.streamers: Dict[str, Streamer] = {}
         self.streamer_relay = StreamerRelayManager()
         self.port_allocator = PortAllocator(settings.srt.base_port, settings.srt.max_links,
@@ -332,7 +334,12 @@ class ConnectionManager:
             self._geocoding[streamer_id] = asyncio.create_task(self._update_location(streamer_id, gps))
         return True
 
+    def cameras(self, streamer_id: str):
+        """Câmeras informadas pela sessão de campo atual do streamer, ou None."""
+        return self._cameras.get(self.field_agents.get(streamer_id))
+
     def _cancel_camera_requests(self, ws: WebSocket) -> None:
+        self._cameras.pop(ws, None)  # a sessão acabou: a lista dela não vale para a próxima
         for owner, result in self._camera_requests.values():
             if owner is ws and not result.done():
                 result.set_result(("disconnected", None))
@@ -385,6 +392,16 @@ class ConnectionManager:
                             and (active is None or isinstance(active, str) and 1 <= len(active) <= 128)
                             and status in ("selected", "unknown", "unavailable", "inactive")):
                         pending[1].set_result((status, active))
+                return
+            if msg.type == MessageType.CAMERAS:
+                # Fica fora do Streamer: os nomes das câmeras não vão para o mapa público.
+                ids, active = msg.data.get("ids"), msg.data.get("active")
+                if source == "field" and ws is not None and isinstance(ids, list):
+                    if not ids:
+                        self._cameras.pop(ws, None)
+                    elif (len(ids) <= MAX_CAMERAS and active in ids
+                          and all(isinstance(i, str) and 1 <= len(i) <= 128 for i in ids)):
+                        self._cameras[ws] = {"ids": ids, "active": active}
                 return
             if msg.type == MessageType.GPS:
                 recorded_at = msg.data.get("recorded_at")

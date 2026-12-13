@@ -27,6 +27,7 @@ class MessageType(str, Enum):
     STARLINK = "starlink"
     HEALTH = "health"  # agentes antigos ainda mandam; o servidor ignora (saúde vem do vídeo)
     CAMERA_RESULT = "camera_result"  # confirmação do agente para o comando select_camera
+    CAMERAS = "cameras"  # câmeras do agente e a que está no ar; só o dono vê (GET /api/me)
 
 
 class ProtocolMessage(BaseModel):

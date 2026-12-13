@@ -28,6 +28,7 @@ from ratonet.field.setup import is_insecure_ws
 from ratonet.field.telemetry import TelemetryAggregator
 
 log = get_logger("field.agent")
+NO_CAMERAS = {"ids": [], "active": ""}  # sem mixer (uma câmera só ou vídeo parado)
 
 
 class FieldAgent:
@@ -72,6 +73,7 @@ class FieldAgent:
         self._encoder = None
         self._bonding = None
         self._last_camera = ""  # corte manual ou automático sobrevive à queda do WebSocket
+        self._cameras_sent = NO_CAMERAS
 
     async def start(self) -> None:
         """Inicia o agente de campo."""
@@ -144,6 +146,7 @@ class FieldAgent:
                     # Conta auto-aprovada ainda sem confirmação do admin: reconectar em loop não libera o vídeo.
                     log.warning("Servidor não liberou vídeo para esta conta; seguindo só com telemetria. "
                                 "Depois que o admin confirmar a conta, reinicie o agente")
+                self._cameras_sent = NO_CAMERAS  # sessão nova: o servidor ainda não sabe das câmeras
                 tasks = [asyncio.create_task(self._telemetry_loop()),
                          asyncio.create_task(self._network_loop()),
                          asyncio.create_task(self._receive_loop())]
@@ -159,6 +162,7 @@ class FieldAgent:
         """Loop de envio de telemetria (GPS + hardware + Starlink)."""
         while self._running and self._ws:
             try:
+                await self._send_cameras()
                 messages = await self.telemetry.collect_all()
                 for msg in messages:
                     await self._ws.send(msg.to_json())
@@ -195,6 +199,7 @@ class FieldAgent:
                     if not isinstance(data.get("request_id"), str):
                         raise ValueError("select_camera sem request_id")
                     status, active = self._select_camera(data.get("camera_id"))
+                    await self._send_cameras()  # antes da confirmação: o painel relê já com a câmera nova
                     response = ProtocolMessage.create(MessageType.CAMERA_RESULT, self.streamer_id, {
                         "request_id": data["request_id"], "status": status, "active_camera": active})
                     await self._ws.send(response.to_json())
@@ -202,6 +207,14 @@ class FieldAgent:
                 raise
             except Exception as exc:
                 log.warning("Comando rejeitado: %s", exc)
+
+    async def _send_cameras(self) -> None:
+        """Conta ao servidor as câmeras e a que está no ar, só quando muda (corte manual ou automático)."""
+        mixer = self._encoder.mixer if self._encoder and self._encoder.is_running else None
+        state = {"ids": [s.id for s in mixer.sources], "active": mixer.active} if mixer else NO_CAMERAS
+        if state != self._cameras_sent:
+            self._cameras_sent = state
+            await self._ws.send(ProtocolMessage.create(MessageType.CAMERAS, self.streamer_id, state).to_json())
 
     def _select_camera(self, camera_id: str):
         if not self._encoder or not self._encoder.mixer or not self._encoder.is_running:

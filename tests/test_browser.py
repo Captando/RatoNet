@@ -141,6 +141,41 @@ def test_panel_saves_only_changed_profile_fields(browser_page, web_origin):
     assert puts == [{'color': '#00aa00'}]
 
 
+def test_panel_camera_buttons_cut_and_revert_on_refusal(browser_page, web_origin):
+    page = browser_page
+    payload = '<img src=x onerror="window.__xss=1">'
+    profile = {'id': 'test-id', 'name': 'Rato', 'pull_key': 'pk', 'is_live': True,
+               'cameras': {'ids': ['frontal', payload], 'active': 'frontal'}}
+    posts = []
+    def api(route):
+        path = urlsplit(route.request.url).path
+        if path != '/api/me/camera':
+            return route.fulfill(json=profile if path == '/api/me' else {})
+        posts.append(json.loads(route.request.post_data))
+        if len(posts) == 1:
+            profile['cameras']['active'] = payload
+            return route.fulfill(json={'status': 'selected', 'camera_id': payload})
+        route.fulfill(status=409, json={'detail': {
+            'status': 'unavailable', 'message': 'Câmera sem vídeo recente.', 'active_camera': payload}})
+    page.route('**/api/**', api)
+    page.goto(web_origin + '/panel/')
+    page.locator('#login-key').fill('fake-api-key')
+    page.evaluate('doLogin()')
+    buttons = page.locator('#dash-cam-seg button')
+    pressed = "[...document.querySelectorAll('#dash-cam-seg button')].map(b => b.getAttribute('aria-pressed')).join()"
+    page.wait_for_function(f"{pressed} === 'true,false'")
+    assert buttons.nth(1).text_content() == payload
+    buttons.nth(1).click()
+    page.get_by_text('no ar.').wait_for()
+    assert page.evaluate(pressed) == 'false,true'
+    buttons.nth(0).click()  # o agente recusa: o botão volta para a câmera que continua no ar
+    page.get_by_text('Câmera sem vídeo recente.').wait_for()
+    assert page.evaluate(pressed) == 'false,true'
+    assert posts == [{'camera_id': payload}, {'camera_id': 'frontal'}]
+    assert page.locator('#dash-cam-seg img').count() == 0
+    assert page.evaluate('window.__xss || 0') == 0
+
+
 def test_offline_queue_survives_reload_and_failed_retry(browser_page, web_origin):
     page = browser_page
     creds = {'serverUrl': web_origin, 'streamerId': 'gps-test', 'apiKey': 'fake-key', 'name': 'GPS'}
